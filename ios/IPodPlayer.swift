@@ -109,7 +109,11 @@ final class IPodPlayer: NSObject {
     /// mixer → EQ → speaker, in the hardware's current format (rewired when the output changes).
     private func wireOutput() {
         let mixer = engine.mainMixerNode
-        let format = engine.outputNode.inputFormat(forBus: 0)
+        let hw = engine.outputNode.inputFormat(forBus: 0)
+        // While the output is switching (Bluetooth, CarPlay, headphones) the hardware can report 0 channels or
+        // 0 Hz for a moment. Wiring with that format kills the app, so let the engine pick the format instead;
+        // the configuration-change notification rewires again once the new output is ready.
+        let format: AVAudioFormat? = (hw.channelCount > 0 && hw.sampleRate > 0) ? hw : nil
         engine.disconnectNodeOutput(mixer)
         engine.disconnectNodeOutput(eq)
         engine.connect(mixer, to: eq, format: format)
@@ -243,8 +247,9 @@ final class IPodPlayer: NSObject {
     /// Opens a song onto a deck and schedules it (not playing yet). Returns false if the file is missing or unreadable.
     @discardableResult
     private func prepare(_ d: Deck, index i: Int, at seconds: Double) -> Bool {
+        // An empty or unreadable file is treated like a missing one (skipped): scheduling 0 frames crashes the app.
         guard queue.indices.contains(i), let url = IPodMusicStore.shared.fileURL(for: queue[i].id),
-              let f = try? AVAudioFile(forReading: url) else { return false }
+              let f = try? AVAudioFile(forReading: url), f.length > 0, f.processingFormat.sampleRate > 0 else { return false }
         buildEngine()
         d.token += 1
         d.node.stop()
@@ -259,7 +264,7 @@ final class IPodPlayer: NSObject {
     }
 
     private func schedule(_ d: Deck, from: AVAudioFramePosition) {
-        guard let f = d.file else { return }
+        guard let f = d.file, f.length > 0 else { return }
         d.token += 1
         let token = d.token
         d.node.stop()
