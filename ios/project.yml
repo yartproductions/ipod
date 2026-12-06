@@ -41,6 +41,10 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: iPod
+        # File Sharing: exposes the app's Documents/ folder in Finder (iPhone > Files tab)
+        # and the Files app, so song files can be copied out to a Mac without deleting them.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen:
           UIColorName: ""
         UIRequiresFullScreen: true

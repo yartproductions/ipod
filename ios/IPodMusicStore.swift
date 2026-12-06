@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 import AVFoundation
 
-/// The app's own song library: every song file lives in Application Support/IPodMusic/<id>.<ext>.
+/// The app's own song library: every song file lives in Documents/IPodMusic/<id>.<ext>.
 /// The page sends each song in chunks; the store checks size and SHA-256 before keeping it, so a song is
 /// only ever reported as stored when its bytes are exactly the ones the page sent.
 final class IPodMusicStore {
@@ -27,11 +27,42 @@ final class IPodMusicStore {
     private var uploads: [String: Upload] = [:]
 
     private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // Library lives in Documents/ so File Sharing (UIFileSharingEnabled) exposes it in
+        // Finder and the Files app, letting songs be copied out without deleting them.
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         musicDir = base.appendingPathComponent("IPodMusic", isDirectory: true)
         artDir = base.appendingPathComponent("IPodArt", isDirectory: true)
         for dir in [musicDir, artDir] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        Self.migrateFromApplicationSupport()
+    }
+
+    /// One-time move of an existing library from the old Application Support location (used
+    /// before File Sharing was added) into Documents, so songs survive the switch and appear
+    /// in Finder. Safe: moves each file, falls back to copy+remove, and never overwrites.
+    private static func migrateFromApplicationSupport() {
+        let fm = FileManager.default
+        guard let appSup = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+              let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        for sub in ["IPodMusic", "IPodArt"] {
+            let old = appSup.appendingPathComponent(sub, isDirectory: true)
+            let new = docs.appendingPathComponent(sub, isDirectory: true)
+            guard fm.fileExists(atPath: old.path),
+                  let names = try? fm.contentsOfDirectory(atPath: old.path) else { continue }
+            for name in names {
+                let src = old.appendingPathComponent(name)
+                let dst = new.appendingPathComponent(name)
+                if fm.fileExists(atPath: dst.path) { continue }   // already migrated; leave both alone
+                do { try fm.moveItem(at: src, to: dst) }
+                catch {
+                    if (try? fm.copyItem(at: src, to: dst)) != nil { try? fm.removeItem(at: src) }
+                }
+            }
+            // Remove the old folder only once it is empty.
+            if let left = try? fm.contentsOfDirectory(atPath: old.path), left.isEmpty {
+                try? fm.removeItem(at: old)
+            }
         }
     }
 
