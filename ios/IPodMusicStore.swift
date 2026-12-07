@@ -297,7 +297,8 @@ enum MusicZip {
         var prefix = Data(), file: URL?, skip: UInt64 = 0, data: Data?, temp: URL?
         var size: UInt64 {
             if let data { return UInt64(data.count) }
-            guard let file, let n = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber else { return UInt64(prefix.count) }
+            guard let file, let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  let n = attrs[.size] as? NSNumber else { return UInt64(prefix.count) }
             return UInt64(prefix.count) + n.uint64Value - min(skip, n.uint64Value)
         }
         func each(_ body: (Data) throws -> Void) throws {
@@ -339,8 +340,12 @@ enum MusicZip {
     }
 
     static func write(_ entries: [Entry], to url: URL, progress: (Int, Int) -> Void) throws {
-        let rough = entries.reduce(Int64(0)) { n, e in
-            n + Int64(e.data?.count ?? ((e.file.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? NSNumber })?.int64Value ?? 0))
+        var rough: Int64 = 0
+        for e in entries {
+            if let d = e.data { rough += Int64(d.count); continue }
+            guard let f = e.file, let attrs = try? FileManager.default.attributesOfItem(atPath: f.path),
+                  let n = attrs[.size] as? NSNumber else { continue }
+            rough += n.int64Value
         }
         let need = rough + 64 * 1024 * 1024
         if let free = (try? url.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage,
