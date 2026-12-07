@@ -3445,16 +3445,16 @@ async function restoreBackup(data){
   setTimeout(()=>location.reload(),2200);
 }
 /* ---------- Downloaded music export ---------- */
-function musicExportBatches(tracks){
+// One ZIP for the whole library. Only a web library over ~3.8 GB is split (a plain ZIP can't go past 4 GB);
+// the iPhone app builds a single ZIP natively, straight from the song files, at any size.
+const MUSIC_ZIP_MAX=3.8*1024*1024*1024;
+function musicExportBatches(tracks,native){
+  if(native)return [tracks];
   const batches=[];
   let batch=[],size=0;
   for(const song of tracks){
-    if(batch.length&&(batch.length>=25||size+song.blob.size>64*1024*1024)){
-      batches.push(batch);
-      batch=[];size=0;
-    }
-    batch.push(song);
-    size+=song.blob.size;
+    if(batch.length&&size+song.blob.size>MUSIC_ZIP_MAX){batches.push(batch);batch=[];size=0}
+    batch.push(song);size+=song.blob.size;
   }
   if(batch.length)batches.push(batch);
   return batches;
@@ -3522,35 +3522,121 @@ async function saveMusicExport(file){
   link.remove();
   setTimeout(()=>URL.revokeObjectURL(link.href),60000);
 }
+/* Cover art bytes for an export: real stored/linked covers only (skips generated SVG placeholders). */
+async function exportArtBlob(song){
+  try{
+    const u=song&&song.artUrl;
+    if(!u||/^data:image\/svg/i.test(u))return null;
+    const r=await fetch(u);if(!r.ok)return null;
+    const b=await r.blob();
+    if(!b||!b.size||!/^image\//.test(b.type||''))return null;
+    return b;
+  }catch(e){return null}
+}
+const MUSIC_EXPORT_README_TAGGED=[
+  'iPod Music Export',
+  '==================',
+  '',
+  'Every song in the Music folder already has its name, artist, album,',
+  'track number and cover art built into the file (MP3 and M4A songs).',
+  '',
+  'To put them on an old iPod:',
+  '  1. Unzip this file on your Mac or PC.',
+  '  2. Drag the Music folder into the Music app (or iTunes).',
+  '  3. Plug in the iPod and sync. Songs show up by artist and album with covers.',
+  '',
+  'Artwork/ and index.json are extra copies of the covers and song info.',
+  ''
+].join('\n');
+const MUSIC_EXPORT_README=[
+  'iPod Music Export',
+  '==================',
+  '',
+  'This ZIP contains:',
+  '  Music/   - your song files, in Artist/Album folders (original audio)',
+  '  Artwork/ - cover art for each song (where available)',
+  '  index.json - the names, artist, album and track number for each file',
+  '',
+  'The audio files do NOT have names/artist/album/cover baked in yet - that',
+  'info is in index.json. To turn these into a tidy, tagged library that shows',
+  'proper names and cover art in the Music app and on an iPod:',
+  '',
+  '  1. Unzip this file.',
+  '  2. Install ffmpeg once:  brew install ffmpeg',
+  '  3. Put tag_library.command in this unzipped folder and double-click it',
+  '     (or run: python3 tag_library.py).',
+  '',
+  'It creates a "Tagged" folder organised as Artist / Album / ## Title.ext,',
+  'with names and cover art embedded. Drag that into the Music app, then sync',
+  'to your iPod.',
+  ''
+].join('\n');
 function exportDownloadedMusic(){
   const tracks=songs.filter(song=>!song.deleted&&(song.blob instanceof Blob||isStub(song.blob))&&song.blob.size);
   if(!tracks.length){push(msgView('Export Music','There are no saved audio files on this device.'));return}
-  const batches=musicExportBatches(tracks),stamp=new Date().toISOString().replace(/[:.]/g,'-');
+  const native=!!nstoreH(),stamp=new Date().toISOString().replace(/[:.]/g,'-');
+  const batches=musicExportBatches(tracks,native);
+  const mb=n=>n>=1073741824?(n/1073741824).toFixed(1)+' GB':Math.max(1,Math.round(n/1048576))+' MB';
   push(list('Export Music',batches.map((batch,part)=>({
     label:batches.length===1?'Prepare ZIP':'Prepare ZIP '+(part+1)+' of '+batches.length,
-    val:batch.length+' songs',
+    val:batch.length+' songs · '+mb(batch.reduce((n,x)=>n+x.blob.size,0)),
     action:async()=>{
       const pending=loadingView('Preparing Music ZIP…');
       push(pending);
+      const step=(done,total)=>{if(top()!==pending)return;pending.title='Preparing Music ZIP… '+done+' of '+total;renderView()};
       try{
-        const manifest={version:1,createdAt:stamp,batch:part+1,totalBatches:batches.length,tracks:[]};
-        const entries=await Promise.all(batch.map(async(song,i)=>{
+        const manifest={version:2,createdAt:stamp,batch:part+1,totalBatches:batches.length,tracks:[]};
+        const name='iPod Music '+stamp+(batches.length>1?' '+(part+1):'')+'.zip';
+        const items=[],usedPaths=new Set();
+        for(const [i,song] of batch.entries()){
           const videoId=/^[A-Za-z0-9_-]{11}$/.test(song.sourceId||'')?song.sourceId:null;
-          const path='audio/'+(i+1)+(videoId?'-'+videoId:'')+'.'+musicExportExtension(song);
-          manifest.tracks.push({path,videoId,title:song.title||'',artist:song.artist||'',
-            album:song.album||'',mimeType:song.blob.type,size:song.blob.size});
-          return {path,blob:await realBlob(song)};
-        }));
-        entries.unshift({path:'index.json',blob:new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'})});
+          // Music/Artist/Album/01 Title.ext, like an iTunes folder.
+          const clean=(x,d)=>String(x||'').replace(/[\/\\:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').trim().replace(/^\.+/,'').slice(0,80)||d;
+          const tn=parseInt(song.track)||0;
+          let base='Music/'+clean(song.artist,'Unknown Artist')+'/'+clean(song.album,'Unknown Album')+'/'+(tn?String(tn).padStart(2,'0')+' ':'')+clean(song.title,'Track '+(i+1));
+          for(let k=2;usedPaths.has(base.toLowerCase());k++)base=base.replace(/ \(\d+\)$/,'')+' ('+k+')';
+          usedPaths.add(base.toLowerCase());
+          const path=base+'.'+musicExportExtension(song);
+          const artBlob=await exportArtBlob(song);
+          const artPath=artBlob?'Artwork/'+(i+1)+(artBlob.type==='image/png'?'.png':'.jpg'):null;
+          manifest.tracks.push({path,artPath,videoId,title:song.title||'',artist:song.artist||'',
+            album:song.album||'',track:parseInt(song.track)||0,mimeType:song.blob.type,size:song.blob.size});
+          items.push({path,song,artBlob});
+          if(artBlob)items.push({path:artPath,blob:artBlob});
+          if(i%10===0)step(i,batch.length);
+        }
+        const head=[{path:'READ ME.txt',blob:new Blob([native?MUSIC_EXPORT_README_TAGGED:MUSIC_EXPORT_README],{type:'text/plain'})},
+          {path:'index.json',blob:new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'})}];
+        if(native){
+          // iPhone app: the app streams each song file from disk into one ZIP and opens the share sheet.
+          const b64of=async blob=>b64(new Uint8Array(await blob.arrayBuffer()));
+          const entries=[];
+          for(const e of [...head,...items]){
+            if(e.song&&isStub(e.song.blob)){
+              const x=e.song,tags={title:x.title||'',artist:x.artist||'',album:x.album||'',track:parseInt(x.track)||0};
+              if(e.artBlob)tags.art=await b64of(e.artBlob);
+              entries.push({path:e.path,id:nativeSafeId(x.id),tags});
+            }
+            else entries.push({path:e.path,data:await b64of(e.song?e.song.blob:e.blob)});
+          }
+          window.ipodExportProgress=(done,total)=>step(done,total);
+          await nstore('exportZip',{name,entries});
+          if(top()===pending)replaceTop(list('Music ZIP Ready',[
+            {label:'Share Again',icon:'download',action:()=>nstore('shareExport',{name})},
+          ]));
+          return;
+        }
+        const entries=[...head];
+        for(const e of items)entries.push({path:e.path,blob:e.song?await realBlob(e.song):e.blob});
         const zip=await musicExportZip(entries);
         if(top()!==pending)return;
-        const file=new File([zip],'iPod Music '+stamp+' '+(part+1)+'.zip',{type:zip.type});
+        const file=new File([zip],name,{type:zip.type});
         replaceTop(list('Music ZIP Ready',[
           {label:'Save or Share ZIP',icon:'download',action:()=>saveMusicExport(file)},
         ]));
       }catch(error){
-        if(top()===pending)replaceTop(msgView('Export Failed',error.message||'Could not create the music ZIP.'));
-      }
+        if(top()===pending)replaceTop(msgView('Export Failed',String(error&&error.message||error||'Could not create the music ZIP.')));
+      }finally{window.ipodExportProgress=null}
     },
   }))));
 }

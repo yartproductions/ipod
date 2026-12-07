@@ -153,6 +153,11 @@ struct IPodWebView: UIViewRepresentable {
                     if ok { IPodPlayer.shared.artworkChanged(for: id) }
                     reply(ok, nil)
                 case "delete": store.delete(id: id); reply(true, nil)
+                case "exportZip": exportZip(b, reply)
+                case "shareExport":
+                    let url = Self.exportURL(b["name"] as? String)
+                    guard FileManager.default.fileExists(atPath: url.path) else { reply(nil, "The ZIP is gone. Prepare it again."); return }
+                    presentShare(url); reply(true, nil)
                 default: reply(nil, "unknown")
                 }
             } catch { reply(nil, "\(error)") }
@@ -287,10 +292,48 @@ struct IPodWebView: UIViewRepresentable {
             deviceWebView?.evaluateJavaScript("window.ipodShake && window.ipodShake()", completionHandler: nil)
         }
 
-        /// Backup & Restore: hand the backup file to the share sheet (Save to Files, AirDrop, …).
-        private func shareFile(named name: String, contents: String) {
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-            do { try contents.data(using: .utf8)?.write(to: url, options: .atomic) } catch { return }
+        /// Export Music: one ZIP of every song, streamed from disk on a background queue, then the share sheet.
+        static func exportURL(_ raw: String?) -> URL {
+            let name = (raw ?? "iPod Music.zip").replacingOccurrences(of: "/", with: "-")
+            return FileManager.default.temporaryDirectory.appendingPathComponent(name.hasSuffix(".zip") ? name : name + ".zip")
+        }
+
+        private func exportZip(_ b: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+            let store = IPodMusicStore.shared
+            var entries: [MusicZip.Entry] = []
+            for item in b["entries"] as? [[String: Any]] ?? [] {
+                guard let path = item["path"] as? String else { continue }
+                if let id = item["id"] as? String {
+                    guard let file = store.fileURL(for: id) else { reply(nil, "A song file is missing (\(path))."); return }
+                    entries.append(.init(path: path, file: file, data: nil, tags: MusicTags(item["tags"] as? [String: Any])))
+                } else if let s = item["data"] as? String, let data = Data(base64Encoded: s) {
+                    entries.append(.init(path: path, file: nil, data: data))
+                }
+            }
+            let url = Self.exportURL(b["name"] as? String)
+            // Old exports take as much space as the library itself: clear them first.
+            let tmp = FileManager.default.temporaryDirectory
+            for old in (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
+            where old.lastPathComponent.hasPrefix("iPod Music") && old.pathExtension == "zip" { try? FileManager.default.removeItem(at: old) }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                var last = Date.distantPast
+                do {
+                    try MusicZip.write(entries, to: url) { done, total in
+                        guard done == total || Date().timeIntervalSince(last) > 0.3 else { return }
+                        last = Date()
+                        DispatchQueue.main.async {
+                            self?.deviceWebView?.evaluateJavaScript("window.ipodExportProgress && window.ipodExportProgress(\(done),\(total))", completionHandler: nil)
+                        }
+                    }
+                    DispatchQueue.main.async { self?.presentShare(url); reply(true, nil) }
+                } catch {
+                    try? FileManager.default.removeItem(at: url)
+                    DispatchQueue.main.async { reply(nil, error.localizedDescription) }
+                }
+            }
+        }
+
+        private func presentShare(_ url: URL) {
             DispatchQueue.main.async {
                 guard let webView = self.deviceWebView,
                       let root = webView.window?.rootViewController else { return }
@@ -301,6 +344,13 @@ struct IPodWebView: UIViewRepresentable {
                 sheet.popoverPresentationController?.sourceRect = CGRect(x: webView.bounds.midX, y: webView.bounds.midY, width: 1, height: 1)
                 top.present(sheet, animated: true)
             }
+        }
+
+        /// Backup & Restore: hand the backup file to the share sheet (Save to Files, AirDrop, …).
+        private func shareFile(named name: String, contents: String) {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            do { try contents.data(using: .utf8)?.write(to: url, options: .atomic) } catch { return }
+            presentShare(url)
         }
 
         private func sendVolume(_ value: Float) {
