@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import AVFoundation
+import zlib
 
 /// The app's own song library: every song file lives in Documents/IPodMusic/<id>.<ext>.
 /// The page sends each song in chunks; the store checks size and SHA-256 before keeping it, so a song is
@@ -197,4 +198,215 @@ final class IPodMusicStore {
     }
 
     enum StoreError: Error { case badChunk, noUpload }
+}
+
+// MARK: - Music export: one ZIP of the whole library
+
+/// Song info written into each exported file, so iTunes/Music and old iPods show the right name, artist,
+/// album, track number and cover art.
+struct MusicTags {
+    var title = "", artist = "", album = "", track = 0
+    var art: Data?
+
+    init?(_ d: [String: Any]?) {
+        guard let d else { return nil }
+        title = d["title"] as? String ?? ""; artist = d["artist"] as? String ?? ""; album = d["album"] as? String ?? ""
+        track = (d["track"] as? NSNumber)?.intValue ?? 0
+        if let a = d["art"] as? String { art = Data(base64Encoded: a) }
+    }
+
+    var artIsPNG: Bool { art?.starts(with: [0x89, 0x50, 0x4E, 0x47]) ?? false }
+
+    /// An ID3v2.3 tag (what MP3 players and classic iPods read).
+    func id3() -> Data {
+        func frame(_ id: String, _ body: Data) -> Data {
+            var f = Data(id.utf8)
+            f.be32(UInt32(body.count)); f.append(contentsOf: [0, 0]); f.append(body); return f
+        }
+        func text(_ id: String, _ v: String) -> Data? {
+            guard !v.isEmpty else { return nil }
+            var b = Data([1, 0xFF, 0xFE])                          // UTF-16 with BOM
+            b.append(v.data(using: .utf16LittleEndian) ?? Data()); return frame(id, b)
+        }
+        var frames = Data()
+        for f in [text("TIT2", title), text("TPE1", artist), text("TPE2", artist), text("TALB", album),
+                  track > 0 ? text("TRCK", String(track)) : nil].compactMap({ $0 }) { frames.append(f) }
+        if let art {
+            var b = Data([0]); b.append(Data((artIsPNG ? "image/png" : "image/jpeg").utf8)); b.append(contentsOf: [0, 3, 0]); b.append(art)
+            frames.append(frame("APIC", b))
+        }
+        var h = Data("ID3".utf8); h.append(contentsOf: [3, 0, 0])
+        let n = frames.count
+        h.append(contentsOf: [UInt8((n >> 21) & 0x7F), UInt8((n >> 14) & 0x7F), UInt8((n >> 7) & 0x7F), UInt8(n & 0x7F)])
+        h.append(frames); return h
+    }
+
+    /// Length of an ID3v2 tag already at the start of an MP3, so it's replaced rather than doubled.
+    static func existingID3Length(_ file: URL) -> UInt64 {
+        guard let h = try? FileHandle(forReadingFrom: file) else { return 0 }
+        defer { try? h.close() }
+        guard let d = try? h.read(upToCount: 10), d.count == 10, d.starts(with: Data("ID3".utf8)) else { return 0 }
+        let b = [UInt8](d), size = (UInt64(b[6]) << 21) | (UInt64(b[7]) << 14) | (UInt64(b[8]) << 7) | UInt64(b[9])
+        return size + 10 + ((b[5] & 0x10) != 0 ? 10 : 0)
+    }
+
+    /// A copy of an .m4a with iTunes tags (©nam, ©ART, ©alb, trkn, covr), audio passed through untouched.
+    func taggedM4A(_ file: URL) -> URL? {
+        let asset = AVURLAsset(url: file)
+        guard let s = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough),
+              s.supportedFileTypes.contains(.m4a) else { return nil }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("tag-\(UUID().uuidString).m4a")
+        func item(_ id: AVMetadataIdentifier, _ v: NSCopying & NSObjectProtocol, _ type: String? = nil) -> AVMetadataItem {
+            let m = AVMutableMetadataItem(); m.identifier = id; m.value = v
+            if let type { m.dataType = type }
+            return m
+        }
+        var items: [AVMetadataItem] = []
+        if !title.isEmpty { items.append(item(.iTunesMetadataSongName, title as NSString)) }
+        if !artist.isEmpty { items += [item(.iTunesMetadataArtist, artist as NSString), item(.iTunesMetadataAlbumArtist, artist as NSString)] }
+        if !album.isEmpty { items.append(item(.iTunesMetadataAlbum, album as NSString)) }
+        if track > 0 {
+            let t = UInt16(clamping: track)
+            items.append(item(.iTunesMetadataTrackNumber, Data([0, 0, UInt8(t >> 8), UInt8(t & 0xFF), 0, 0, 0, 0]) as NSData))
+        }
+        if let art {
+            items.append(item(.iTunesMetadataCoverArt, art as NSData,
+                              (artIsPNG ? kCMMetadataBaseDataType_PNG : kCMMetadataBaseDataType_JPEG) as String))
+        }
+        s.outputURL = out; s.outputFileType = .m4a; s.metadata = items
+        let done = DispatchSemaphore(value: 0)
+        s.exportAsynchronously { done.signal() }
+        done.wait()
+        guard s.status == .completed else { try? FileManager.default.removeItem(at: out); return nil }
+        return out
+    }
+}
+
+/// Writes a "stored" (uncompressed) ZIP straight from the song files on disk, a chunk at a time, so the
+/// whole library fits in one ZIP without loading it into memory. Uses ZIP64 only when the archive passes 4 GB.
+enum MusicZip {
+    struct Entry {
+        let path: String
+        let file: URL?
+        let data: Data?
+        var tags: MusicTags? = nil
+    }
+
+    /// What actually goes into the ZIP for one entry: optional new tag bytes, then the file from `skip` on.
+    private struct Source {
+        var prefix = Data(), file: URL?, skip: UInt64 = 0, data: Data?, temp: URL?
+        var size: UInt64 {
+            if let data { return UInt64(data.count) }
+            guard let file, let n = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber else { return UInt64(prefix.count) }
+            return UInt64(prefix.count) + n.uint64Value - min(skip, n.uint64Value)
+        }
+        func each(_ body: (Data) throws -> Void) throws {
+            if let data { try body(data); return }
+            if !prefix.isEmpty { try body(prefix) }
+            guard let file else { return }
+            let h = try FileHandle(forReadingFrom: file); defer { try? h.close() }
+            try h.seek(toOffset: skip)
+            while true {
+                let more: Bool = try autoreleasepool {
+                    guard let d = try h.read(upToCount: 1 << 20), !d.isEmpty else { return false }
+                    try body(d); return true
+                }
+                if !more { break }
+            }
+        }
+    }
+
+    enum Failure: LocalizedError {
+        case noSpace(Int64)
+        var errorDescription: String? {
+            switch self {
+            case .noSpace(let n): return "Not enough free space on this iPhone. The ZIP needs about \(ByteCountFormatter.string(fromByteCount: n, countStyle: .file)) free."
+            }
+        }
+    }
+
+    private static func source(_ e: Entry) -> Source {
+        if let d = e.data { return Source(data: d) }
+        guard let file = e.file else { return Source() }
+        guard let tags = e.tags else { return Source(file: file) }
+        switch file.pathExtension.lowercased() {
+        case "mp3": return Source(prefix: tags.id3(), file: file, skip: MusicTags.existingID3Length(file))
+        case "m4a", "mp4", "m4b":
+            if let t = tags.taggedM4A(file) { return Source(file: t, temp: t) }
+            return Source(file: file)
+        default: return Source(file: file)
+        }
+    }
+
+    static func write(_ entries: [Entry], to url: URL, progress: (Int, Int) -> Void) throws {
+        let rough = entries.reduce(Int64(0)) { n, e in
+            n + Int64(e.data?.count ?? ((e.file.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? NSNumber })?.int64Value ?? 0))
+        }
+        let need = rough + 64 * 1024 * 1024
+        if let free = (try? url.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage,
+           free > 0, free < need { throw Failure.noSpace(need) }
+
+        try? FileManager.default.removeItem(at: url)
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let out = try FileHandle(forWritingTo: url)
+        defer { try? out.close() }
+
+        let max32: UInt64 = 0xFFFF_FFFF
+        var central = Data(), offset: UInt64 = 0
+        for (i, e) in entries.enumerated() {
+            let src = source(e)
+            defer { if let t = src.temp { try? FileManager.default.removeItem(at: t) } }
+            let name = Data(e.path.utf8), n = src.size
+            var c32: uLong = crc32(0, nil, 0)
+            try src.each { d in c32 = d.withUnsafeBytes { crc32(c32, $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count)) } }
+            let sum = UInt32(truncatingIfNeeded: c32)
+            let big = n >= max32 || offset >= max32
+            var h = Data()
+            h.le32(0x0403_4b50); h.le16(big ? 45 : 20); h.le16(0x0800); h.le16(0)
+            h.le16(0); h.le16(0x21)                                   // 1980-01-01 00:00
+            h.le32(sum)
+            h.le32(big ? UInt32(max32) : UInt32(n)); h.le32(big ? UInt32(max32) : UInt32(n))
+            h.le16(UInt16(name.count)); h.le16(big ? 20 : 0)
+            h.append(name)
+            if big { h.le16(1); h.le16(16); h.le64(n); h.le64(n) }
+            try out.write(contentsOf: h)
+            try src.each { try out.write(contentsOf: $0) }
+
+            var c = Data()
+            c.le32(0x0201_4b50); c.le16(big ? 45 : 20); c.le16(big ? 45 : 20); c.le16(0x0800); c.le16(0)
+            c.le16(0); c.le16(0x21)
+            c.le32(sum)
+            c.le32(big ? UInt32(max32) : UInt32(n)); c.le32(big ? UInt32(max32) : UInt32(n))
+            c.le16(UInt16(name.count)); c.le16(big ? 28 : 0); c.le16(0); c.le16(0); c.le16(0); c.le32(0)
+            c.le32(big ? UInt32(max32) : UInt32(offset))
+            c.append(name)
+            if big { c.le16(1); c.le16(24); c.le64(n); c.le64(n); c.le64(offset) }
+            central.append(c)
+            offset += UInt64(h.count) + n
+            progress(i + 1, entries.count)
+        }
+
+        let cdOffset = offset, cdSize = UInt64(central.count), count = entries.count
+        try out.write(contentsOf: central)
+        let zip64 = cdOffset >= max32 || count >= 0xFFFF
+        if zip64 {
+            var z = Data()
+            z.le32(0x0606_4b50); z.le64(44); z.le16(45); z.le16(45); z.le32(0); z.le32(0)
+            z.le64(UInt64(count)); z.le64(UInt64(count)); z.le64(cdSize); z.le64(cdOffset)
+            z.le32(0x0706_4b50); z.le32(0); z.le64(cdOffset + cdSize); z.le32(1)
+            try out.write(contentsOf: z)
+        }
+        var end = Data()
+        end.le32(0x0605_4b50); end.le16(0); end.le16(0)
+        end.le16(zip64 ? 0xFFFF : UInt16(count)); end.le16(zip64 ? 0xFFFF : UInt16(count))
+        end.le32(zip64 ? UInt32(max32) : UInt32(cdSize)); end.le32(zip64 ? UInt32(max32) : UInt32(cdOffset)); end.le16(0)
+        try out.write(contentsOf: end)
+    }
+}
+
+private extension Data {
+    mutating func le16(_ v: UInt16) { Swift.withUnsafeBytes(of: v.littleEndian) { append(contentsOf: $0) } }
+    mutating func le32(_ v: UInt32) { Swift.withUnsafeBytes(of: v.littleEndian) { append(contentsOf: $0) } }
+    mutating func le64(_ v: UInt64) { Swift.withUnsafeBytes(of: v.littleEndian) { append(contentsOf: $0) } }
+    mutating func be32(_ v: UInt32) { Swift.withUnsafeBytes(of: v.bigEndian) { append(contentsOf: $0) } }
 }
