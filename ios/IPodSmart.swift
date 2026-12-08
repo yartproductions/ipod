@@ -210,7 +210,7 @@ enum IPodMotionArt {
             .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
             .map { Int($0.timeIntervalSince1970) } ?? 0
         let st = style
-        let key = "\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
+        let key = "v3-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
         // start making the video now, so it's ready (or nearly) when iOS asks; iOS gives up after about a minute
         var lk = look(image, st, title, artist); lk.id = id
@@ -265,6 +265,27 @@ enum IPodMotionArt {
         fill(src, CGRect(x: x, y: y, width: w, height: h), in: cg)
     }
 
+    /// The cover's average colour, deepened: what the bottom of the art fades into, so the see-through
+    /// Lock Screen player sits on a calm area of the cover's own tone and only its buttons stand out.
+    static func deepTone(_ img: CGImage) -> UIColor {
+        guard let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let d = ctx.data else { return .black }
+        ctx.interpolationQuality = .medium; ctx.draw(img, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let p = d.bindMemory(to: UInt8.self, capacity: 4)
+        let c = UIColor(red: CGFloat(p[0]) / 255, green: CGFloat(p[1]) / 255, blue: CGFloat(p[2]) / 255, alpha: 1)
+        var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
+        return UIColor(hue: h, saturation: min(1, sat * 1.1), brightness: min(0.16, b * 0.35), alpha: 1)
+    }
+
+    /// Fades the lower part of the frame into `tone`, solid behind where the player sits.
+    static func bottomFade(_ cg: CGContext, size: CGSize, tone: UIColor) {
+        let H = size.height
+        guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [tone.withAlphaComponent(0).cgColor,
+              tone.withAlphaComponent(0.85).cgColor, tone.cgColor] as CFArray, locations: [0, 0.55, 1]) else { return }
+        cg.drawLinearGradient(g, start: CGPoint(x: 0, y: H * 0.62), end: CGPoint(x: 0, y: H), options: [.drawsAfterEndLocation])
+    }
+
     /// Pre-drawn parts of the vinyl look that don't move, so each video frame only draws the turning label.
     private final class VinylLayers {
         let base: CGImage, top: CGImage
@@ -299,10 +320,8 @@ enum IPodMotionArt {
         guard let base = render(size: size, { cg in
             // the art, clear: just a light softening and a gentle fade at the bottom for the controls
             fill(look.blurred ?? src, CGRect(origin: .zero, size: size), in: cg)
-            if let g = CGGradient(colorsSpace: space, colors: [UIColor(white: 0, alpha: 0.05).cgColor, UIColor(white: 0, alpha: 0.12).cgColor,
-                                                                UIColor(white: 0, alpha: 0.55).cgColor] as CFArray, locations: [0, 0.55, 1]) {
-                cg.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: H), options: [])
-            }
+            cg.setFillColor(UIColor(white: 0, alpha: 0.06).cgColor); cg.fill(CGRect(origin: .zero, size: size))
+            bottomFade(cg, size: size, tone: deepTone(src))
             // a soft glow of light around the record, then its shadow
             cg.saveGState()
             cg.setShadow(offset: CGSize(width: 22, height: 34), blur: 80, color: UIColor(white: 0, alpha: 0.75).cgColor)
@@ -960,9 +979,9 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
 @available(iOS 26.0, *)
 enum IPodLiving {
     final class Layers {
-        let back: CGImage, subject: CGImage?, energy: Double, beats: Int, dark: Bool, tint: UIColor
-        init(back: CGImage, subject: CGImage?, energy: Double, beats: Int, dark: Bool, tint: UIColor) {
-            self.back = back; self.subject = subject; self.energy = energy; self.beats = beats; self.dark = dark; self.tint = tint
+        let back: CGImage, subject: CGImage?, energy: Double, beats: Int, dark: Bool, tint: UIColor, tone: UIColor
+        init(back: CGImage, subject: CGImage?, energy: Double, beats: Int, dark: Bool, tint: UIColor, tone: UIColor) {
+            self.back = back; self.subject = subject; self.energy = energy; self.beats = beats; self.dark = dark; self.tint = tint; self.tone = tone
         }
     }
     private static var cache: (key: String, layers: Layers)?
@@ -993,7 +1012,7 @@ enum IPodLiving {
         }
         let beats = max(4, Int((bpm * loopSeconds / 60).rounded()))   // whole beats per loop: the pulse loops cleanly
         let (lum, tint) = palette(src)
-        let l = Layers(back: src, subject: subject, energy: energy, beats: beats, dark: lum < 0.28, tint: tint)
+        let l = Layers(back: src, subject: subject, energy: energy, beats: beats, dark: lum < 0.28, tint: tint, tone: IPodMotionArt.deepTone(src))
         if !Thread.isMainThread { cache = (key, l) }   // the song isn't measured on the main thread: don't keep that guess
         return l
     }
@@ -1109,10 +1128,7 @@ enum IPodLiving {
             }
         }
 
-        // 5. a gentle fade at the bottom so the Lock Screen controls stay readable
-        if let g = CGGradient(colorsSpace: space, colors: [UIColor(white: 0, alpha: 0).cgColor, UIColor(white: 0, alpha: 0.45).cgColor] as CFArray,
-                              locations: [0, 1]) {
-            cg.drawLinearGradient(g, start: CGPoint(x: 0, y: H * 0.6), end: CGPoint(x: 0, y: H), options: [])
-        }
+        // 5. the bottom fades into the cover's own deep tone, so the see-through player shows just its buttons
+        IPodMotionArt.bottomFade(cg, size: size, tone: L.tone)
     }
 }
