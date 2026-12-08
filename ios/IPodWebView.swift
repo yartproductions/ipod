@@ -80,6 +80,7 @@ struct IPodWebView: UIViewRepresentable {
         if #available(iOS 16.4, *) { webView.isInspectable = true }   // Safari ▸ Develop for on-device debugging
         #endif
         webView.uiDelegate = context.coordinator
+        webView.navigationDelegate = context.coordinator
         context.coordinator.monitorDevice(in: webView)
         webView.load(URLRequest(url: hostedURL, cachePolicy: .reloadRevalidatingCacheData))   // always pick up the latest site
         return WebContainer(webView: webView)
@@ -105,7 +106,13 @@ struct IPodWebView: UIViewRepresentable {
         coordinator.stopMonitoringDevice()
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKUIDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKUIDelegate, WKNavigationDelegate {
+        /// If the page's process is killed (usually for memory), the screen would stay dark: bring it back.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            NSLog("IPod: web content process ended, reloading")
+            webView.reload()
+        }
+
         static let handlerName = "ipodHaptics"
         static let batteryHandlerName = "ipodBattery"
         static let audioRouteHandlerName = "ipodAudioRoute"

@@ -3254,7 +3254,10 @@ function moodFeatures(buf){   // web copy of the iPhone app's measurements, for 
 }
 async function analyzeSong(x){
   if(isStub(x.blob)&&nstoreH())return await nstore('analyze',{id:nativeSafeId(x.id)});
-  if(!(x.blob instanceof Blob))return null;
+  // In the iPhone app, songs are measured by the app from their files; decoding whole songs in the page
+  // uses a lot of memory there, so songs still waiting to move into the app are measured after they move.
+  if(nstoreH()||!(x.blob instanceof Blob))return null;
+  if(x.blob.size>40*1024*1024)return null;
   const Ctx=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!Ctx)return null;
   const ctx=new Ctx(1,44100,44100);
   return moodFeatures(await ctx.decodeAudioData(await x.blob.arrayBuffer()));
@@ -3266,7 +3269,8 @@ async function runMoodScan(){
     moodState.total=todo.length;moodState.done=0;
     for(const x of todo){
       if(!audio.paused&&audio!==nativeDeck)await new Promise(r=>setTimeout(r,1500));   // stay light while the web player is busy
-      try{const f=await analyzeSong(x);moodData[x.id]=f&&f.rms>0?{rms:+f.rms.toFixed(5),zcr:Math.round(f.zcr),bpm:Math.round(f.bpm),punch:+(+f.punch).toFixed(3)}:{fail:1}}
+      try{const f=await analyzeSong(x);if(!f&&nstoreH()&&!isStub(x.blob)){moodState.done++;continue}
+        moodData[x.id]=f&&f.rms>0?{rms:+f.rms.toFixed(5),zcr:Math.round(f.zcr),bpm:Math.round(f.bpm),punch:+(+f.punch).toFixed(3)}:{fail:1}}
       catch(e){moodData[x.id]={fail:1}}
       moodState.done++;moodCache=null;
       if(moodState.done%5===0||moodState.done===moodState.total){saveMoods();if(top()?.title==='Moods')render()}
