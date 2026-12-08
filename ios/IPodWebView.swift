@@ -154,6 +154,15 @@ struct IPodWebView: UIViewRepresentable {
                     reply(ok, nil)
                 case "delete": store.delete(id: id); reply(true, nil)
                 case "exportZip": exportZip(b, reply)
+                case "analyze":
+                    guard let url = store.fileURL(for: id) else { reply(nil, "missing"); return }
+                    DispatchQueue.global(qos: .utility).async {
+                        let r = IPodMood.analyze(url)
+                        DispatchQueue.main.async { reply(r, r == nil ? "unreadable" : nil) }
+                    }
+                case "place": IPodPlace.shared.look(reply)
+                case "expiry":
+                    if let d = IPodExpiry.date { reply(["at": d.timeIntervalSince1970 * 1000], nil) } else { reply(["at": 0], nil) }
                 case "shareExport":
                     let url = Self.exportURL(b["name"] as? String)
                     guard FileManager.default.fileExists(atPath: url.path) else { reply(nil, "The ZIP is gone. Prepare it again."); return }
