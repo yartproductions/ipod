@@ -264,7 +264,11 @@ service cloud.firestore {
     // Sending songs: only to a friend; readable by the sender and the recipient; never edited.
     match /sends/{id} {
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['from', 'to', 'title', 'artist', 'album', 'artworkUrl', 'note', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['from', 'to', 'title', 'artist', 'album', 'artworkUrl', 'note', 'createdAt', 'fileId', 'fileSize'])
+        && (!('fileId' in request.resource.data) || (request.resource.data.fileId is string && request.resource.data.fileId.size() <= 40
+            && exists(/databases/$(database)/documents/sendFiles/$(request.resource.data.fileId))
+            && get(/databases/$(database)/documents/sendFiles/$(request.resource.data.fileId)).data.from == request.auth.uid))
+        && (!('fileSize' in request.resource.data) || (request.resource.data.fileSize is int && request.resource.data.fileSize <= 26214400))
         && request.resource.data.from == request.auth.uid && friend(request.resource.data.to)
         && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 140
         && request.resource.data.artist is string && request.resource.data.artist.size() <= 140
@@ -275,6 +279,29 @@ service cloud.firestore {
       allow get, list: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
       allow update: if false;
       allow delete: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+    }
+    // A song file sent with a song: metadata here, the bytes in ~520 KB base64 pieces under chunks/.
+    // Only the sender and the receiving friend can read or delete it; nobody can change it.
+    match /sendFiles/{fid} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'chunks', 'size', 'type', 'ext', 'createdAt'])
+        && request.resource.data.from == request.auth.uid && friend(request.resource.data.to)
+        && request.resource.data.chunks is int && request.resource.data.chunks >= 1 && request.resource.data.chunks <= 60
+        && request.resource.data.size is int && request.resource.data.size >= 1 && request.resource.data.size <= 26214400
+        && request.resource.data.type is string && request.resource.data.type.size() <= 60
+        && request.resource.data.ext is string && request.resource.data.ext.matches('^[a-z0-9]{1,5}$')
+        && request.resource.data.createdAt == request.time;
+      allow get, delete: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow list, update: if false;
+      match /chunks/{i} {
+        function file() { return get(/databases/$(database)/documents/sendFiles/$(fid)).data; }
+        allow create: if signedIn() && file().from == request.auth.uid
+          && i.matches('^[0-9]{1,2}$') && int(i) < file().chunks
+          && request.resource.data.keys().hasOnly(['d']) && request.resource.data.d is string
+          && request.resource.data.d.size() <= 720000;
+        allow get, delete: if signedIn() && (file().to == request.auth.uid || file().from == request.auth.uid);
+        allow list, update: if false;
+      }
     }
     match /{document=**} { allow read, write: if false; }
   }

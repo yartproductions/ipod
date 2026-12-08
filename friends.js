@@ -459,22 +459,71 @@ async function socialRows(uid,p){
   return rows;
 }
 // ---- sending a song ----
+// A song can go with its audio file: the file is split into ~520 KB pieces stored next to the send in Firestore
+// (no paid storage needed), the friend taps Download to add it to their library, and the pieces are then deleted.
+const FILE_MAX=25*1024*1024,PIECE=520*1024;
 function sendOptions(toUid,username,song){
-  const go_=async note=>{replaceTop(loadingView('Sending…'));
-    try{await withRetry('Sending song',()=>sendSong(toUid,song,note));replaceTop(msgView('Sent to @'+username,'“'+song.title+'” is on its way.'))}
+  const go_=async(note,withFile)=>{const v=loadingView(withFile?'Sending song + file…':'Sending…');replaceTop(v);
+    try{await withRetry('Sending song',()=>sendSong(toUid,song,note,withFile,(d,t)=>{if(top()===v){v.title='Sending file… '+Math.round(100*d/t)+'%';bridge.render?.()}}));
+      replaceTop(msgView('Sent to @'+username,'“'+song.title+'” is on its way'+(withFile?', with the song file. They can download it straight into their iPod.':'.')))}
     catch(e){replaceTop(msgView('Couldn’t Send',maybeError(e)))}};
+  const canFile=!!bridge.canSendFile&&bridge.canSendFile(song);
   return list('Send to @'+username,[
     {label:song.title,val:song.artist||''},
-    {label:'Send',action:()=>go_('')},
-    {label:'Send with a Note',chev:1,action:()=>push(inputView('Add a Note','e.g. this reminded me of you',note=>go_(note)))},
+    ...(canFile?[{label:'Send with File',icon:'download',action:()=>go_('',true)},
+      {label:'Send with File + Note',chev:1,action:()=>push(inputView('Add a Note','e.g. this reminded me of you',note=>go_(note,true)))}]:[]),
+    {label:'Send (no file)',action:()=>go_('',false)},
+    {label:'Send with a Note',chev:1,action:()=>push(inputView('Add a Note','e.g. this reminded me of you',note=>go_(note,false)))},
   ]);
 }
-async function sendSong(toUid,song,note){
+const b64=u8=>{let o='';for(let i=0;i<u8.length;i+=0x8000)o+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(o)};
+async function uploadFile(toUid,blob,progress){
+  if(blob.size>FILE_MAX)throw Error('That song file is over 25 MB, too big to send. It was sent without the file.');
+  const type=String(blob.type||'audio/mpeg').split(';')[0].slice(0,60);
+  const ext=({'audio/mpeg':'mp3','audio/mp3':'mp3','audio/mp4':'m4a','audio/x-m4a':'m4a','audio/aac':'aac','audio/wav':'wav','audio/x-wav':'wav','audio/flac':'flac','audio/ogg':'ogg'})[type]||'mp3';
+  const chunks=Math.max(1,Math.ceil(blob.size/PIECE));
+  const ref=api.db.collection('sendFiles').doc();
+  await ref.set({from:account.uid,to:toUid,chunks,size:blob.size,type,ext,createdAt:serverTime()});
+  try{
+    for(let i=0;i<chunks;i++){
+      const part=new Uint8Array(await blob.slice(i*PIECE,Math.min(blob.size,(i+1)*PIECE)).arrayBuffer());
+      await withRetry('Sending file',()=>ref.collection('chunks').doc(String(i)).set({d:b64(part)}));
+      progress&&progress(i+1,chunks);
+    }
+  }catch(e){try{await deleteFile(ref.id,chunks)}catch(_){}throw e}
+  return {fileId:ref.id,fileSize:blob.size};
+}
+async function deleteFile(fileId,chunks){
+  const ref=api.db.collection('sendFiles').doc(fileId);
+  for(let i=0;i<chunks;i++){try{await ref.collection('chunks').doc(String(i)).delete()}catch(e){}}
+  try{await ref.delete()}catch(e){}
+}
+async function sendSong(toUid,song,note,withFile,progress){
   await connect();
   const art=String(song.artworkUrl||song.artUrl||'');
+  let file=null;
+  if(withFile){const blob=await bridge.songBlob(song);if(!blob)throw Error('This song’s file isn’t on this device, so it can’t be attached.');file=await uploadFile(toUid,blob,progress)}
   await api.db.collection('sends').add({from:account.uid,to:toUid,title:String(song.title||'Untitled').slice(0,140),artist:String(song.artist||'').slice(0,140),
-    album:String(song.album||'').slice(0,140),artworkUrl:art.startsWith('https://')?art.slice(0,500):'',note:String(note||'').trim().slice(0,140),createdAt:serverTime()});
+    album:String(song.album||'').slice(0,140),artworkUrl:art.startsWith('https://')?art.slice(0,500):'',note:String(note||'').trim().slice(0,140),
+    ...(file?{fileId:file.fileId,fileSize:file.fileSize}:{}),createdAt:serverTime()});
   window.ipodAchievements?.event('sendSong');
+}
+async function downloadSent(x,v){
+  const ref=api.db.collection('sendFiles').doc(x.fileId),meta=await withRetry('Getting file',()=>ref.get());
+  if(!meta.exists)throw Error('The file isn’t available anymore. It may already have been downloaded.');
+  const m=meta.data(),parts=[];
+  for(let i=0;i<m.chunks;i++){
+    const d=await withRetry('Getting file',()=>ref.collection('chunks').doc(String(i)).get());
+    if(!d.exists)throw Error('Part of the file is missing. Ask your friend to send it again.');
+    parts.push(Uint8Array.from(atob(d.data().d),c=>c.charCodeAt(0)));
+    if(top()===v){v.title='Downloading… '+Math.round(100*(i+1)/m.chunks)+'%';bridge.render?.()}
+  }
+  const blob=new Blob(parts,{type:m.type||'audio/mpeg'});
+  if(blob.size!==m.size)throw Error('The download came out the wrong size. Try again.');
+  const song=await bridge.addReceived(blob,{title:x.title,artist:x.artist,album:x.album,artworkUrl:x.artworkUrl});
+  try{localStorage.setItem('ipod.friends.got.'+x.id,song.id)}catch(e){}
+  deleteFile(x.fileId,m.chunks).catch(()=>{});   // free the space once it's safely in the library
+  return song;
 }
 async function pickFriendToSend(song){
   await connect();
@@ -493,13 +542,17 @@ async function inbox(){
   if(!items.length)return msgView('Songs for You','When friends send you songs, they show up here.');
   const names=new Map();
   for(const x of items)if(!names.has(x.from)){try{const p=(await api.db.collection('profiles').doc(x.from).get()).data();names.set(x.from,p?'@'+p.username:'A friend')}catch(e){names.set(x.from,'A friend')}}
-  return list('Songs for You',items.map(x=>({label:x.title,val:names.get(x.from),chev:1,action:()=>{
+  return list('Songs for You',items.map(x=>({label:(x.fileId?'⬇ ':'')+x.title,val:names.get(x.from),chev:1,action:()=>{
     const local=bridge.findSong?bridge.findSong(x.title,x.artist):null;
     push(list(x.title,[
       {label:'From',val:names.get(x.from)},
       ...(x.note?[{label:'“'+x.note+'”',action:()=>push(msgView('Note',x.note))}]:[]),
       {label:'Artist',val:x.artist||'—'},
-      local?{label:'Play It',action:()=>bridge.playSong(local)}:{label:'Not in your library',val:'add it to play'},
+      ...(x.fileId&&!local?[{label:'Download Song',icon:'download',val:x.fileSize?(x.fileSize/1048576).toFixed(1)+' MB':'',action:()=>{
+        const v=loadingView('Downloading…');push(v);
+        downloadSent(x,v).then(song=>{if(top()===v)replaceTop(list('Downloaded',[{label:'“'+x.title+'” is in your library'},{label:'Play It',action:()=>bridge.playSong(song)}]))})
+          .catch(e=>{if(top()===v)replaceTop(msgView('Couldn’t Download',maybeError(e)))})}}]:[]),
+      local?{label:'Play It',action:()=>bridge.playSong(local)}:x.fileId?{label:'From the file',val:'download to play'}:{label:'Not in your library',val:'add it to play'},
       {label:'Remove',action:()=>runView('Removing…',async()=>{await x.ref.delete();return inbox()})},
     ]));
   }})));
@@ -507,7 +560,7 @@ async function inbox(){
 function watchSends(db,uid,nameOf){
   try{db.collection('sends').where('to','==',uid).onSnapshot(async q=>{for(const ch of (q.docChanges?q.docChanges():[])){
     if(ch.type!=='added')continue;const x=ch.doc.data();if(!x)continue;
-    window.ipodNotify?.({id:'send:'+ch.doc.id,kind:'friendsong',title:(await nameOf(x.from))+' sent you a song',body:x.title+(x.artist?' — '+x.artist:'')+(x.note?' · “'+x.note+'”':'')});
+    window.ipodNotify?.({id:'send:'+ch.doc.id,kind:'friendsong',title:(await nameOf(x.from))+(x.fileId?' sent you a song file':' sent you a song'),body:x.title+(x.artist?' — '+x.artist:'')+(x.note?' · “'+x.note+'”':'')});
   }},()=>{})}catch(e){}
 }
 /* Notifications: watch for friend requests to you, and for your requests being accepted. */
