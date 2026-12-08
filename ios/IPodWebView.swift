@@ -191,6 +191,11 @@ struct IPodWebView: UIViewRepresentable {
                 case "torboxKey":
                     if let k = b["set"] as? String { IPodSecrets.set(IPodTorBox.keyName, k.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     reply(IPodTorBox.hasKey, nil)
+                case "lockArt":
+                    if let st = b["style"] as? String, ["vinyl", "pan"].contains(st) {
+                        UserDefaults.standard.set(st, forKey: "ipod.lockArt"); IPodPlayer.shared.lockArtChanged()
+                    }
+                    reply(UserDefaults.standard.string(forKey: "ipod.lockArt") ?? "vinyl", nil)
                 case "iconGet":
                     reply((UIApplication.shared.alternateIconName ?? "AppIcon-Classic").replacingOccurrences(of: "AppIcon-", with: ""), nil)
                 case "log":

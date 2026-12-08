@@ -2555,6 +2555,8 @@ function settingsMenu(){
     }},
     {label:'Equalizer',icon:'music',val:eqName(),chev:1,action:()=>push(eqMenu())},
     {label:'App Icon',icon:'apps',val:appIconName,chev:1,action:()=>appIconMenu()},
+    ...(nstoreH()?[{label:'Lock Screen Art',val:lockArtName,action:async()=>{const next=lockArtName==='Vinyl'?'pan':'vinyl';
+      try{const r=await nstore('lockArt',{style:next});lockArtName=r==='pan'?'Cover':'Vinyl'}catch(e){}render()}}]:[]),
     {label:'Moments',val:settings.moments==='Off'?'Off':'On',action:()=>{settings.moments=settings.moments==='Off'?'On':'Off';saveSettings();render()}},
     ...(appExpiry?[{label:'App Expires',val:expiryLabel(),action:go(()=>msgView('App Expires',expiryText()))}]:[]),
     {label:'Autoplay',val:settings.autoplay==='Off'?'Off':'On',action:()=>{settings.autoplay=settings.autoplay==='Off'?'On':'Off';saveSettings();autoplayMore();render()}},
@@ -3262,7 +3264,8 @@ function djMenu(){return list('DJ Mode',()=>{const src=djSources();return [
 const APP_ICONS=[['Classic','Classic'],['Sunset','Sunset'],['Mint','Mint'],['Midnight','Midnight'],['Graphite','Graphite'],['Silver','Silver'],['Red','Red'],['Gold','Gold'],
   ['ClassiciPod','Classic iPod'],['BlackiPod','Black iPod'],['SpecialEdition','Special Edition'],['NanoBlue','Nano Blue'],['NanoPink','Nano Pink'],['NanoGreen','Nano Green'],
   ['Vinyl','Vinyl'],['VinylNeon','Vinyl Neon'],['Pixel','Pixel'],['PixelNight','Pixel Night']];
-var appIconName='Classic';
+var appIconName='Classic',lockArtName='Vinyl';
+setTimeout(async()=>{if(!nstoreH())return;try{lockArtName=(await nstore('lockArt',{}))==='pan'?'Cover':'Vinyl'}catch(e){}},2600);
 setTimeout(async()=>{if(!nstoreH())return;try{const n=await nstore('iconGet',{});const m=APP_ICONS.find(x=>x[0]===n);if(m)appIconName=m[1]}catch(e){}},2500);
 function appIconMenu(){
   if(!nstoreH()){push(msgView('App Icon','The Home Screen icon can be changed in the iPhone app.'));return}
