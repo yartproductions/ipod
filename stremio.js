@@ -5,6 +5,11 @@ const b=window.ipodVideoBridge;if(!b)return;
 const {list,push,replaceTop,top,msgView,loadingView,inputView}=b;
 const API='https://api.strem.io/api/',META='https://v3-cinemeta.strem.io';
 let authKey='',addons=[],generation=0,player=null,connecting=false;
+// iPhone app: the session is kept in the Keychain (not the page), and videos play in Apple's own player.
+const nat=window.webkit?.messageHandlers?.ipodStore;
+const ncall=(op,o)=>nat.postMessage(Object.assign({op},o||{}));
+const KEY='stremio.authKey';
+function keep(k){if(nat)ncall('secretSet',{key:KEY,value:k||''}).catch(()=>{})}
 const clean=(x,max=160)=>typeof x==='string'?x.slice(0,max):'';
 function httpsURL(value){
  try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443')return null;
@@ -52,7 +57,7 @@ function connect(){
     const result=await rpc('login',{email,password});password='';
     if(epoch!==generation)return;
     if(typeof result.authKey!=='string'||!result.authKey)throw Error('Stremio did not return a session.');
-    authKey=result.authKey;
+    authKey=result.authKey;keep(authKey);
     const collection=await rpc('addonCollectionGet',{update:true,addFromURL:[]});
     if(epoch!==generation)return;
     addons=normalizeAddons(collection.addons);
@@ -64,7 +69,7 @@ function connect(){
  }));
 }
 function disconnect(){
- const key=authKey;generation++;authKey='';addons=[];connecting=false;closePlayer();
+ const key=authKey;generation++;authKey='';addons=[];connecting=false;closePlayer();keep('');
  if(key)rpc('logout',{authKey:key}).catch(()=>{});
  replaceTop(settingsView());
 }
@@ -75,7 +80,7 @@ function settingsView(){return list('Stremio',()=>[
   {label:'Refresh Add-ons',action:()=>loading('Refreshing Add-ons',async()=>{const epoch=generation,collection=await rpc('addonCollectionGet',{update:true,addFromURL:[]});if(epoch===generation)addons=normalizeAddons(collection.addons);return settingsView()})},
   {label:'Disconnect',action:disconnect},
  ]:[]),
- {label:'Connection Info',icon:'info',action:()=>push(msgView('Connection Info','Sign in with your Stremio email and password. Installed video add-ons such as Torrentio, Absolute Cinema and WebStreamr are retrieved automatically. Passwords and add-on keys are not saved; reconnect after reloading. Apple/Google-only accounts need a Stremio password.'))},
+ {label:'Connection Info',icon:'info',action:()=>push(msgView('Connection Info','Sign in with your Stremio email and password. Installed video add-ons such as Torrentio, Absolute Cinema and WebStreamr are retrieved automatically. Your password is never saved. In the iPhone app you stay signed in (the session is kept in the iPhone Keychain); on the website, reconnect after reloading. Apple/Google-only accounts need a Stremio password.'))},
  {label:'Playback Help',icon:'info',action:()=>push(msgView('Playback Help','Uses direct HTTPS streams from your installed Stremio add-ons. A TorBox “downloading” result is still being cached: reopen the title after it finishes or choose an instant source from another add-on. Raw torrents, external webpages and streams requiring custom headers cannot play here. Unsupported codecs may not play on iPhone.'))},
 ])}
 function readProgress(){try{const value=JSON.parse(localStorage.getItem('ipod.videoProgress')||'[]');return Array.isArray(value)?value.filter(x=>x&&typeof x.id==='string'&&['movie','series'].includes(x.type)&&Number.isFinite(x.time)&&x.time>=0):[]}catch{return []}}
@@ -119,7 +124,17 @@ function details(item){
   }))))})),intro]);
  });
 }
-function playable(stream){return !!httpsURL(stream?.url)&&!stream?.behaviorHints?.proxyHeaders}
+function playable(stream){return !!httpsURL(stream?.url)&&(!!nat||!stream?.behaviorHints?.proxyHeaders)}
+// Best first: formats iPhone plays (MP4/HLS), instant/cached results, then the rest; MKV and still-downloading last.
+function streamText(s){return [s.name,s.title,s.description,s.behaviorHints?.filename,s.url].filter(x=>typeof x==='string').join(' ').toLowerCase()}
+function rank(s){const t=streamText(s);let r=0;
+ if(/\.m3u8|\.mp4|\bmp4\b|\bhls\b/.test(t))r+=3;
+ if(/\bmkv\b|\.mkv/.test(t))r-=2;
+ if(/⚡|\binstant\b|\[(rd|tb|ad|pm)\+\]|cached/.test(t))r+=2;
+ if(/download(ing)?\b.*%|not cached|⏳/.test(t))r-=4;
+ if(/2160p|4k/.test(t))r-=1;   // big files start slower on a phone
+ return r}
+function tag(s){const t=streamText(s);return /\bmkv\b|\.mkv/.test(t)?'MKV · may not play':/\.m3u8|\.mp4|\bmp4\b/.test(t)?'plays on iPhone':''}
 function sources(item){
  if(!authKey){push(settingsView());return}
  return loading('Finding Streams',async()=>{
@@ -130,8 +145,12 @@ function sources(item){
    return (Array.isArray(result.streams)?result.streams:[]).filter(s=>s&&typeof s==='object').map(stream=>({stream,addonName:a.name}));
   }));
   const streams=results.flatMap(r=>r.status==='fulfilled'?r.value:[]),direct=streams.filter(x=>playable(x.stream));
-  if(!direct.length)throw Error(results.every(r=>r.status==='rejected')?'Your video add-ons could not be reached. Try again later.':streams.length?'These results need Stremio’s torrent engine, an external webpage or custom request headers. Try a direct source from another add-on.':'No streams returned for this episode. Try another title or refresh your Stremio add-ons.');
-  return list('Choose Stream',direct.slice(0,100).map(({stream:s,addonName},i)=>({label:clean(s.name||'Source '+(i+1),60),sub:addonName,chev:1,action:()=>push(list('Stream Details',[
+  const torrents=streams.filter(x=>x.stream&&x.stream.infoHash&&!x.stream.url).length;
+  if(!direct.length)throw Error(results.every(r=>r.status==='rejected')?'Your video add-ons could not be reached. Try again later.':
+   torrents?'Only torrent sources came back ('+torrents+'). The iPod can’t run Stremio’s torrent engine, but a debrid service turns torrents into direct links that play here: add TorBox or Real-Debrid to Torrentio in Stremio (Configure › Debrid), then Stremio Settings › Refresh Add-ons.':
+   streams.length?'These results need an external webpage. Try a direct source from another add-on.':'No streams returned for this episode. Try another title or refresh your Stremio add-ons.');
+  direct.sort((a,b)=>rank(b.stream)-rank(a.stream));
+  return list('Choose Stream',direct.slice(0,100).map(({stream:s,addonName},i)=>({label:clean(s.name||'Source '+(i+1),60),sub:[tag(s),addonName].filter(Boolean).join(' · '),chev:1,action:()=>push(list('Stream Details',[
    {label:'Play',icon:'play',action:()=>play(s,item)},
    {label:'Details',icon:'info',action:()=>push(msgView(clean(s.name||'Source'),clean(s.description||s.title,1000)||'Direct HTTPS video from '+addonName+'.'))},
   ]))})));
@@ -140,6 +159,16 @@ function sources(item){
 function closePlayer(){if(player)player.close()}
 function play(stream,item){
  const url=httpsURL(stream.url);if(!url)return;
+ if(nat){   // Apple's player: full screen, Picture in Picture, AirPlay, add-on request headers
+  b.pauseMusic();
+  const prog=readProgress().find(x=>x.id===item.id&&x.type===item.type);
+  const headers=stream.behaviorHints?.proxyHeaders?.request||{};
+  ncall('video',{url,headers,title:item.name,start:prog&&prog.time||0}).then(r=>{
+   if(r){remember(item,r.time,r.duration,!!r.ended);if(r.error&&!(r.time>5))push(msgView('Couldn’t Play',clean(r.error)+'\n\nTry another source (MP4 or “plays on iPhone” ones work best).'))}
+   b.restoreMusicControls();
+  }).catch(e=>{b.restoreMusicControls();push(msgView('Couldn’t Play',clean(String(e&&e.message||e))))});
+  return;
+ }
  closePlayer();b.pauseMusic();
  const screen=document.querySelector('#screen'),previousFocus=document.activeElement;
  const hidden=[...screen.children].map(el=>[el,el.inert]);
@@ -184,5 +213,9 @@ function play(stream,item){
  // Use the user's Play tap so iOS can start media without a second gesture.
  video.play().catch(()=>{if(!closed&&!video.error)status.textContent='Tap the video’s Play button to start.'});
 }
+// iPhone app: sign back in with the saved session, quietly
+if(nat)setTimeout(async()=>{try{const k=await ncall('secretGet',{key:KEY});if(typeof k==='string'&&k&&!authKey){authKey=k;
+  const epoch=generation,c=await rpc('addonCollectionGet',{update:true,addFromURL:[]});if(epoch===generation)addons=normalizeAddons(c.addons)}}
+  catch(e){if(/Reconnect/.test(String(e&&e.message))){authKey='';keep('')}}},2000);
 window.ipodVideos=Object.freeze({open:()=>push(home()),settings:()=>push(settingsView()),close:closePlayer,control:btn=>player?.control(btn),get playing(){return !!player}});
 })();

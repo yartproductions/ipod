@@ -2524,6 +2524,7 @@ function settingsMenu(){
       saveSettings();nativeConfig?.();render();
     }},
     {label:'Equalizer',icon:'music',val:eqName(),chev:1,action:()=>push(eqMenu())},
+    {label:'App Icon',icon:'apps',val:appIconName,chev:1,action:()=>appIconMenu()},
     {label:'Moments',val:settings.moments==='Off'?'Off':'On',action:()=>{settings.moments=settings.moments==='Off'?'On':'Off';saveSettings();render()}},
     ...(appExpiry?[{label:'App Expires',val:expiryLabel(),action:go(()=>msgView('App Expires',expiryText()))}]:[]),
     {label:'Autoplay',val:settings.autoplay==='Off'?'Off':'On',action:()=>{settings.autoplay=settings.autoplay==='Off'?'On':'Off';saveSettings();autoplayMore();render()}},
@@ -3227,6 +3228,21 @@ function djMenu(){return list('DJ Mode',()=>{const src=djSources();return [
     const off=djOff();off.has(x.id)?off.delete(x.id):off.add(x.id);ls.set('ipod.dj.off',[...off]);render()}}))))},
   {label:'How It Works',chev:1,action:go(msgView('DJ Mode','DJ Mode plays one endless mix that takes turns between all your playlists, so each one gets an equal share however long it is. Songs never repeat close together.'))},
 ]})}
+/* ---------- App Icon: pick the Home Screen icon (iPhone app) ---------- */
+const APP_ICONS=[['Classic','Classic'],['Sunset','Sunset'],['Mint','Mint'],['Midnight','Midnight'],['Graphite','Graphite'],['Silver','Silver'],['Red','Red'],['Gold','Gold'],
+  ['ClassiciPod','Classic iPod'],['BlackiPod','Black iPod'],['SpecialEdition','Special Edition'],['NanoBlue','Nano Blue'],['NanoPink','Nano Pink'],['NanoGreen','Nano Green'],
+  ['Vinyl','Vinyl'],['VinylNeon','Vinyl Neon'],['Pixel','Pixel'],['PixelNight','Pixel Night']];
+var appIconName='Classic';
+setTimeout(async()=>{if(!nstoreH())return;try{const n=await nstore('iconGet',{});const m=APP_ICONS.find(x=>x[0]===n);if(m)appIconName=m[1]}catch(e){}},2500);
+function appIconMenu(){
+  if(!nstoreH()){push(msgView('App Icon','The Home Screen icon can be changed in the iPhone app.'));return}
+  const pick=async([id,name])=>{try{await nstore('icon',{name:id});appIconName=name;try{window.ipodAchievements?.event('appIcon')}catch(e){}render()}
+    catch(e){push(msgView('App Icon','Couldn’t change the icon: '+String(e&&e.message||e)))}};
+  push({...list('App Icon',()=>[
+    ...APP_ICONS.map(x=>({label:x[1],sub:x[1]===appIconName?'Current':'',thumb:'icons/app/'+x[0]+'.png',tile:'♪',action:()=>pick(x)})),
+    {label:'Surprise Me',sub:'a random one',tile:'?',action:()=>{const o=APP_ICONS.filter(x=>x[1]!==appIconName);pick(o[Math.random()*o.length|0])}},
+  ]),type:'covers'});
+}
 /* ---------- Moods & Moments: songs sort themselves by feel, and the iPod picks for the moment ---------- */
 // Each downloaded song is listened to once (40 s from the middle) for loudness, tempo and brightness.
 // Moods are worked out relative to your own library, so "calm" means calm for what you listen to.

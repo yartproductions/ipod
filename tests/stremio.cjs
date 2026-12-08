@@ -36,7 +36,7 @@ const choose=label=>{const row=rows().find(x=>x.label===label);assert(row,'missi
 (async()=>{
  api.settings();choose('Connect Account');views.at(-1).onSubmit('me@example.com');assert.equal(views.at(-1).inputType,'password');
  await views.at(-1).onSubmit('password-secret');assert.equal(rows()[0].label,'Account Connected');assert.equal(rows()[1].label,'Video Add-ons');assert.equal(rows()[1].val,'3');assert.equal(store.size,0,'no login or provider credentials saved');
- api.open();await choose('Shows');assert.equal(views.at(-1).type,'covers');await choose('Sample Show');assert.equal(rows()[0].label,'Season 1');choose('Season 1');await choose('1. Pilot');assert.equal(rows().length,2,'direct HTTPS sources from every compatible add-on');assert.equal(rows().find(x=>x.label==='WebStreamr 720p').sub,'WebStreamr');choose('Torrentio RD');choose('Play');assert.equal(paused,1);assert(api.playing);
+ api.open();await choose('Shows');assert.equal(views.at(-1).type,'covers');await choose('Sample Show');assert.equal(rows()[0].label,'Season 1');choose('Season 1');await choose('1. Pilot');assert.equal(rows().length,2,'direct HTTPS sources from every compatible add-on');assert(rows().find(x=>x.label==='WebStreamr 720p').sub.endsWith('WebStreamr'));choose('Torrentio RD');choose('Play');assert.equal(paused,1);assert(api.playing);
  const dialog=screen.children.at(-1),video=dialog.children[1];assert.equal(dialog.tag,'section');assert.equal(document.body.children.length,0);assert.equal(menu.inert,true);
  api.control('play');assert(video.paused);api.control('select');assert(!video.paused);
  api.control('prev');assert.equal(video.currentTime,0);api.control('next');assert.equal(video.currentTime,10);
