@@ -3267,6 +3267,7 @@ async function runMoodScan(){
   try{
     const todo=liveSongs().filter(x=>!isYT(x)&&!moodData[x.id]&&(isStub(x.blob)||x.blob instanceof Blob));
     moodState.total=todo.length;moodState.done=0;
+    window.ipodLog?.('mood scan: '+todo.length+' songs');
     for(const x of todo){
       if(!audio.paused&&audio!==nativeDeck)await new Promise(r=>setTimeout(r,1500));   // stay light while the web player is busy
       try{const f=await analyzeSong(x);if(!f&&nstoreH()&&!isStub(x.blob)){moodState.done++;continue}
@@ -3371,6 +3372,14 @@ setTimeout(async()=>{
   if(settings.moments!=='Off')setTimeout(runMoodScan,8000);
 },3000);
 if(!window.webkit?.messageHandlers?.ipodStore)setTimeout(()=>{if(settings.moments!=='Off')runMoodScan()},15000);
+// iPhone app: page errors and key moments go into the app's Crash Reports folder (Finder › iPhone › Files › iPod)
+(()=>{if(!window.webkit?.messageHandlers?.ipodStore)return;
+  let sent=0;const send=(text,error)=>{if(sent++>40)return;try{nstore('log',{text:String(text).slice(0,4000),error:!!error}).catch(()=>{})}catch(e){}};
+  window.addEventListener('error',e=>send('JS error: '+(e.message||'')+' @ '+(e.filename||'').split('/').pop()+':'+(e.lineno||'')+'\n'+(e.error&&e.error.stack||''),true));
+  window.addEventListener('unhandledrejection',e=>{const r=e.reason;send('Unhandled promise: '+(r&&r.stack||r&&r.message||r),true)});
+  window.ipodLog=t=>send(t,false);
+  send('page loaded · '+(document.lastModified||''),false);
+})();
 window.ipodSmart=Object.freeze({smartShuffle,moodOf,moodData,moodState,runMoodScan,currentMoment,momentPicks,hdArtUrl:u=>hdArtUrl(u),startMoment,songs:()=>songs,queue:()=>queue,momentMode:()=>momentMode,resetMoods:()=>{moodCache=null}});
 /* ---------- Song Memories: a short note pinned to a song, shown when it plays ---------- */
 const MEMO_KEY='ipod.memories';

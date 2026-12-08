@@ -110,6 +110,8 @@ struct IPodWebView: UIViewRepresentable {
         /// If the page's process is killed (usually for memory), the screen would stay dark: bring it back.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             NSLog("IPod: web content process ended, reloading")
+            IPodCrashLog.shared.log("PAGE DIED (web content process ended, usually memory) — reloading")
+            IPodCrashLog.shared.write(name: "page-died", text: "The page inside the app stopped (the screen would have gone dark). It was reloaded.\nUsually this is memory. See activity.log for what was happening.")
             webView.reload()
         }
 
@@ -168,6 +170,10 @@ struct IPodWebView: UIViewRepresentable {
                         DispatchQueue.main.async { reply(r, r == nil ? "unreadable" : nil) }
                     }
                 case "place": IPodPlace.shared.look(reply)
+                case "log":
+                    IPodCrashLog.shared.log("page: " + String((b["text"] as? String ?? "").prefix(2000)))
+                    if b["error"] as? Bool == true { IPodCrashLog.shared.write(name: "page-error", text: b["text"] as? String ?? "") }
+                    reply(true, nil)
                 case "expiry":
                     if let d = IPodExpiry.date { reply(["at": d.timeIntervalSince1970 * 1000], nil) } else { reply(["at": 0], nil) }
                 case "shareExport":
