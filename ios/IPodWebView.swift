@@ -196,6 +196,13 @@ struct IPodWebView: UIViewRepresentable {
                         UserDefaults.standard.set(st, forKey: "ipod.lockArt"); IPodPlayer.shared.lockArtChanged()
                     }
                     reply(UserDefaults.standard.string(forKey: "ipod.lockArt") ?? "pan", nil)
+                case "livingPrefs":
+                    var d = UserDefaults.standard.dictionary(forKey: "ipod.living") ?? [:]
+                    if let set = b["set"] as? [String: Any] {
+                        for (k, v) in set where ["motion", "depth", "beat", "particles", "light"].contains(k) { d[k] = v }
+                        UserDefaults.standard.set(d, forKey: "ipod.living"); IPodPlayer.shared.lockArtChanged()
+                    }
+                    reply(d, nil)
                 case "iconGet":
                     reply((UIApplication.shared.alternateIconName ?? "AppIcon-Classic").replacingOccurrences(of: "AppIcon-", with: ""), nil)
                 case "log":
