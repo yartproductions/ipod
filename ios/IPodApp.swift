@@ -14,6 +14,7 @@ struct IPodApp: App {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         IPodAlarm.shared.install()   // wake-up alarm notifications start the music
+        IPodLocShare.shared.resume()   // friends location: picks up again when iOS relaunches the app for a move
         IPodExpiry.schedule()        // warn before the free-account signing runs out
     }
 

@@ -15,14 +15,14 @@ function docRef(path){
   return {id,path,
     collection:n=>collRef(path+'/'+n),
     async get(){return snap(path,id)},
-    async set(data){localStorage.setItem(K(path),JSON.stringify(stamp(data)));notify(path)},
+    async set(data,opt){const cur=opt&&opt.merge?read(path)||{}:{};localStorage.setItem(K(path),JSON.stringify({...cur,...stamp(data)}));notify(path)},
     async update(data){const cur=read(path);if(!cur)throw err('not-found');localStorage.setItem(K(path),JSON.stringify({...cur,...stamp(data)}));notify(path)},
     async delete(){localStorage.removeItem(K(path));notify(path)},
     onSnapshot(cb){const fn=p=>{if(p===path)cb(snap(path,id))};local.add(fn);setTimeout(()=>cb(snap(path,id)),0);return ()=>local.delete(fn)}};
 }
 function collRef(path,filters=[]){
   const list=()=>Object.keys(localStorage).filter(k=>k.startsWith(K(path)+'/')&&k.slice(K(path).length+1).indexOf('/')<0).map(k=>k.slice(7));
-  const keep=p=>{const d=read(p);return d&&filters.every(([f,op,v])=>op==='=='?d[f]===v:true)};
+  const keep=p=>{const d=read(p);return d&&filters.every(([f,op,v])=>op==='=='?d[f]===v:op==='array-contains'?Array.isArray(d[f])&&d[f].includes(v):true)};
   const list0=list;const listF=()=>list0().filter(keep);
   const self={doc:id=>docRef(path+'/'+(id??Math.random().toString(36).slice(2,12))),where:(f,op,v)=>collRef(path,[...filters,[f,op,v]]),limit:()=>self,orderBy:()=>self,
     async add(data){const r=docRef(path+'/'+Math.random().toString(36).slice(2,12));await r.set(data);return r},

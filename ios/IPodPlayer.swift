@@ -153,6 +153,11 @@ final class IPodPlayer: NSObject {
     var elapsed: Double { decks[active].file == nil ? 0 : decks[active].position() }
     var duration: Double { decks[active].duration }
     var currentTrack: IPodTrack? { queue.indices.contains(index) ? queue[index] : nil }
+    /// What friends see on the location map: the song you're playing right now (nothing when paused).
+    func nowPlayingForFriends() -> (title: String, artist: String)? {
+        guard isPlaying, let t = currentTrack else { return nil }
+        return (String(t.title.prefix(140)), String(t.artist.prefix(140)))
+    }
 
     func load(_ tracks: [IPodTrack], index i: Int, at t: Double, play: Bool) {
         setupRemoteCommands()

@@ -1205,6 +1205,16 @@ html.glare-on .glare{opacity:1}
 .cvdock button.on{background:rgba(255,255,255,.18)}
 @media (orientation:portrait){.carview{--S:min(40vh,52vw)}.cvmeta{left:16px;right:16px;bottom:5vh;max-width:none;text-align:center}.cvlyr{bottom:16vh;width:88vw}}
 @media (prefers-reduced-motion:reduce){.cvrec{animation-duration:6s}}
+
+.mapv{position:relative;overflow:hidden;background:#dfe7ea}
+.mapv .mt{position:absolute;width:256px;height:256px;filter:saturate(.85)}
+.mapv .mp{position:absolute;transform:translate(-50%,-100%);width:34px;height:34px;transition:transform .15s}
+.mapv .mp span{display:block;width:34px;height:34px;border-radius:50%;background:#888 center/cover;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);box-sizing:border-box;color:#fff;font:700 15px/28px system-ui;text-align:center}
+.mapv .mp i{position:absolute;left:50%;bottom:-6px;margin-left:-5px;border:5px solid transparent;border-top:7px solid #fff}
+.mapv .mp.sel{transform:translate(-50%,-100%) scale(1.3);z-index:2}
+.mapv .mp.sel span{border-color:#2f7cf6}
+.mapv .mp.me span{border-color:#34c759}
+.mapv .mattr{position:absolute;right:3px;bottom:2px;font:9px system-ui;color:#333;background:rgba(255,255,255,.7);padding:0 3px;border-radius:3px}
 </style>
 </head>
 <body>
@@ -2244,6 +2254,26 @@ function entriesView(title,arr,removable){
 
 /* ---------- views ---------- */
 const COVER_COLS=3,COVER_ROWS=2;
+/* A small map (OpenStreetMap tiles) with round pins; the wheel moves between pins, Center opens one. */
+function renderMap(v){
+  const it=itemsOf(v);
+  if(!it.length){body.innerHTML=`<div class="list"><div class="empty">${esc(v.emptyText||'Nothing to show.')}</div></div>`;return}
+  v.sel=Math.max(0,Math.min(v.sel,it.length-1));
+  const W=body.clientWidth||320,H=Math.max(120,(body.clientHeight||240)-46);
+  const px=(lng,z)=>(lng+180)/360*256*2**z,py=(lat,z)=>{const r=lat*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*256*2**z};
+  let z=13;   // fit every pin, but never closer than the ~1 km sharing allows
+  for(;z>2;z--){const xs=it.map(p=>px(p.lng,z)),ys=it.map(p=>py(p.lat,z));if(Math.max(...xs)-Math.min(...xs)<W*.8&&Math.max(...ys)-Math.min(...ys)<H*.75)break}
+  const s=it[v.sel],cx=it.length>1?(Math.max(...it.map(p=>px(p.lng,z)))+Math.min(...it.map(p=>px(p.lng,z))))/2:px(s.lng,z),
+    cy=it.length>1?(Math.max(...it.map(p=>py(p.lat,z)))+Math.min(...it.map(p=>py(p.lat,z))))/2:py(s.lat,z);
+  const ox=cx-W/2,oy=cy-H/2-16,n=2**z;let tiles='';   // nudged down so pins (drawn above their spot) stay in view
+  for(let tx=Math.floor(ox/256);tx<=Math.floor((ox+W)/256);tx++)for(let ty=Math.floor(oy/256);ty<=Math.floor((oy+H)/256);ty++){
+    if(ty<0||ty>=n)continue;const wx=((tx%n)+n)%n;
+    tiles+=`<img class="mt" alt="" src="https://tile.openstreetmap.org/${z}/${wx}/${ty}.png" style="left:${tx*256-ox}px;top:${ty*256-oy}px">`}
+  let pins='';it.forEach((p,i)=>{const x=px(p.lng,z)-ox,y=py(p.lat,z)-oy;
+    pins+=`<div class="mp${i===v.sel?' sel':''}${p.me?' me':''}" data-i="${i}" style="left:${x}px;top:${y}px">${p.thumb?`<span style="background-image:url(&quot;${esc(p.thumb)}&quot;)"></span>`:`<span class="tx">${esc((p.label||'?').replace('@','')[0]||'?')}</span>`}${p.me?'':'<i></i>'}</div>`});
+  body.innerHTML=`<div class="mapv" style="height:${H}px">${tiles}${pins}<small class="mattr">© OpenStreetMap</small></div><div class="covercap"><b>${esc(s.label||'')}</b><span>${esc(s.sub||'')}</span></div>`;
+  body.querySelectorAll('.mp').forEach(el=>el.addEventListener('click',()=>{const i=+el.dataset.i;if(i===v.sel){const y=itemsOf(v)[i];if(y&&y.action){triggerHaptic('confirm');y.action()}}else{v.sel=i;click();render()}}));
+}
 function renderCovers(v){
   const it=itemsOf(v);v.sel=Math.max(0,Math.min(v.sel,it.length-1));
   const row=Math.floor(v.sel/COVER_COLS);
@@ -3339,8 +3369,10 @@ async function lookAround(){
   catch(e){placeInfo={at:Date.now(),scenic:false,speed:0}}
   return placeInfo;
 }
+var togetherInfo=null;   // friends close by right now, from Friends live location
 function currentMoment(){
   const h=new Date().getHours(),p=placeInfo||{};
+  if(togetherInfo&&togetherInfo.names.length)return {name:'With '+togetherInfo.names.join(' & '),moods:['Upbeat','Chill','Hype'],together:togetherInfo.artists};
   const moving=(p.speed||0)>7,scenic=!!p.scenic;
   if(scenic&&moving)return {name:'Scenic Drive',moods:['Upbeat','Chill','Hype']};
   if(scenic)return {name:p.kind==='water'?'By the Water':'Outdoors',moods:['Chill','Upbeat','Mellow']};
@@ -3352,9 +3384,15 @@ function currentMoment(){
 }
 function momentLabel(){return currentMoment().name}
 function momentPicks(pool,n){
-  const m=momentMode||currentMoment(),fit=pool.filter(x=>m.moods.includes(moodOf(x)));
-  // mostly the moment's moods, a few wildcards so it never gets narrow
-  const main=smartShuffle(fit.length>=6?fit:pool),wild=smartShuffle(pool.filter(x=>!fit.includes(x)));
+  const m=momentMode||currentMoment();
+  const fit=pool.filter(x=>m.moods.includes(moodOf(x)));
+  let main=smartShuffle(fit.length>=6?fit:pool);
+  if(m.together&&m.together.length){   // with friends: songs by artists they like lead, interleaved with the mood
+    const set=new Set(m.together),shared=smartShuffle(pool.filter(x=>set.has(String(x.artist||'').toLowerCase())));
+    if(shared.length){const rest=main.filter(x=>!shared.includes(x));main=[];while(shared.length||rest.length){if(shared.length)main.push(shared.shift());if(rest.length)main.push(rest.shift())}}
+  }
+  const inMain=new Set(main),wild=smartShuffle(pool.filter(x=>!inMain.has(x)));
+  // mostly the moment's songs, a wildcard every fifth so it never gets narrow
   const out=[];while(out.length<n&&(main.length||wild.length)){const src=(out.length%5===4&&wild.length)||!main.length?wild:main;out.push(src.shift())}
   return out;
 }
@@ -3364,6 +3402,7 @@ async function startMoment(){
   if(!moodState.running)setTimeout(runMoodScan,0);
   const wait=loadingView('Reading the moment…');push(wait);
   await lookAround();
+  try{togetherInfo=window.ipodFriends?.togetherArtists?await Promise.race([window.ipodFriends.togetherArtists(),new Promise(r=>setTimeout(()=>r(null),3000))]):null}catch(e){togetherInfo=null}
   if(top()!==wait)return;pop();
   const m=currentMoment();
   latestPlayRequest++;importedPlayback=null;
@@ -4690,6 +4729,8 @@ function renderView(){
     if(sbw){const hh=190,th=Math.max(14,hh*VIS/it.length),ty=(hh-th)*v.scroll/(it.length-VIS);h+=`<div class="sb"><i style="top:${ty}px;height:${th}px"></i></div>`}
     body.innerHTML=h+'</div>';
     marquee();
+  }else if(v.type==='map'){
+    renderMap(v);
   }else if(v.type==='covers'){
     renderCovers(v);
   }else if(v.type==='msg'){
@@ -6310,7 +6351,7 @@ function scroll(dir){
   if(v.type==='music-home'){const ns=Math.max(0,Math.min(3,v.sel+dir));if(ns!==v.sel){v.sel=ns;click();renderMusicHome(v)}return}
   if(v.type==='list'&&isFlowMenu(v)){const n=itemsOf(v).length,ns=Math.max(0,Math.min(n-1,v.sel+dir));if(ns!==v.sel){v.sel=ns;click();flowMenuUpdate(v);updateFavoriteStar()}return}
   if(v.type==='list'){const k=accelStep();if(k>1){const n=itemsOf(v).length;const ns=Math.max(0,Math.min(n-1,v.sel+dir*k));if(ns!==v.sel){v.sel=ns;click();render();showLetter(v)}return}}
-  if(v.type==='covers'){const n=itemsOf(v).length,ns=Math.max(0,Math.min(n-1,v.sel+dir));if(ns!==v.sel){v.sel=ns;click();render()}return}
+  if(v.type==='covers'||v.type==='map'){const n=itemsOf(v).length,ns=Math.max(0,Math.min(n-1,v.sel+dir));if(ns!==v.sel){v.sel=ns;click();render()}return}
   if(v.type==='list'){const n=itemsOf(v).length;const ns=Math.max(0,Math.min(n-1,v.sel+dir));if(ns!==v.sel){v.sel=ns;click();render()}}
   else if(v.type==='flow'&&!v.opening){const n=v.albums.length,ns=Math.max(0,Math.min(n-1,v.sel+dir));if(ns!==v.sel){const was=v.sel;v.sel=ns;click();
     if(v._lo!=null&&((v.sel<v._lo+6&&v._lo>0)||(v.sel>v._hi-6&&v._hi<n-1)))renderFlow(v,was);else flowUpdate(v);updateFavoriteStar();if(v.recommendItems){recommendationArtPreview(v,v.sel);recommendationMaybeLoadMore(v)}}}
@@ -6343,7 +6384,7 @@ function press(btn){
   else if(btn==='play'){playPause();if(v.type==='video')flashVo()}
   else if(btn==='select'){
     if(v.type==='music-home'){const x=v.choices[v.sel];if(x&&x.action)x.action()}
-    if(v.type==='list'||v.type==='covers'){const x=itemsOf(v)[v.sel];if(x)seenNew(x.label);if(x&&x.action)x.action()}
+    if(v.type==='list'||v.type==='covers'||v.type==='map'){const x=itemsOf(v)[v.sel];if(x)seenNew(x.label);if(x&&x.action)x.action()}
     else if(v.type==='msg')pop();
     else if(v.type==='flow')selectFlow(v);
     else if(v.type==='input')submitInput();
@@ -6794,7 +6835,7 @@ stack=[mainMenu()];render();wake();initUpdates();
 dbAll().then(async rs=>{if(rs.length){songs=rs.map(hydrate);sortSongs();render()}if(NATIVE_PLAYER)await nativeInventory();try{restorePlayback()}catch(e){console.warn(e)}if(NATIVE_PLAYER)setTimeout(runNativeMove,4000)});
 // Explicitly hand the optional Friends module only the player functions it needs.
 onActiveAudio('play',()=>{if(window.ipodVideos?.playing)audio.pause()});
-window.ipodVideoBridge=Object.freeze({list,push,pop,replaceTop,top,msgView,loadingView,inputView,
+window.ipodVideoBridge=Object.freeze({render,list,push,pop,replaceTop,top,msgView,loadingView,inputView,
   pauseMusic:()=>{cancelCrossfade();for(const deck of [mainDeck,spareDeck,backgroundDeck])deck.pause();},
   restoreMusicControls:()=>{
     if(cur()){setSession();syncMediaPlaybackState();return}
