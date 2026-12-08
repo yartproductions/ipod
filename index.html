@@ -2263,7 +2263,7 @@ function mainMenu(){
   return list('iPod',()=>[
     ...(unread()?[{label:'Notifications',icon:'info',val:String(unread()),action:go(notificationsMenu),chev:1}]:[]),
     {label:'Search',icon:'search',action:go(searchView),chev:1},
-    {label:'Pick for Me',icon:'shuffle',val:momentLabel(),action:()=>startMoment()},
+    {label:'Pick for Me',icon:'shuffle',action:()=>startMoment()},   // the moment shows once it plays (no value: the main menu is narrow)
     {label:'Flows',icon:'album',action:go(flowsMenu),chev:1},
     {label:'Music',icon:'music',action:go(musicRootMenu),chev:1},
     ...(qi>=0?[{label:'Now Playing',icon:'play',action:()=>push(nowView()),chev:1}]:[]),
