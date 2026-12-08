@@ -218,7 +218,8 @@ enum IPodMotionArt {
             .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
             .map { Int($0.timeIntervalSince1970) } ?? 0
         let st = style
-        let key = "v7-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
+        let ptag = st == "living" ? IPodLiving.Prefs.current.tag : ""
+        let key = "v7-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)\(ptag)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
         // the same song keeps the very same artwork object: Now Playing is refreshed on every play, pause and seek,
         // and handing iOS a new object each time can make it start over and never get to the video
@@ -1009,10 +1010,25 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
 ///   and a glint sweeping across. Every motion completes a whole number of cycles in the loop, so it loops seamlessly.
 @available(iOS 26.0, *)
 enum IPodLiving {
+    /// Settings › Lock Screen Art › Living: how much it moves and which effects are on.
+    struct Prefs {
+        var motion = 1.0        // 0.5 subtle, 1 normal, 1.8 strong
+        var depth = true, beat = true, particles = true, light = true
+        static var current: Prefs {
+            let d = UserDefaults.standard.dictionary(forKey: "ipod.living") ?? [:]
+            var p = Prefs()
+            p.motion = d["motion"] as? Double ?? 1
+            p.depth = d["depth"] as? Bool ?? true; p.beat = d["beat"] as? Bool ?? true
+            p.particles = d["particles"] as? Bool ?? true; p.light = d["light"] as? Bool ?? true
+            return p
+        }
+        var tag: String { "m\(Int(motion * 10))\(depth ? "d" : "")\(beat ? "b" : "")\(particles ? "p" : "")\(light ? "l" : "")" }
+    }
+
     final class Layers {
-        let back: CGImage, subject: CGImage?, energy: Double, beats: Int, dark: Bool, tint: UIColor, tone: UIColor
-        init(back: CGImage, subject: CGImage?, energy: Double, beats: Int, dark: Bool, tint: UIColor, tone: UIColor) {
-            self.back = back; self.subject = subject; self.energy = energy; self.beats = beats; self.dark = dark; self.tint = tint; self.tone = tone
+        let back: CGImage, plain: CGImage, subject: CGImage?, energy: Double, beats: Int, dark: Bool, tint: UIColor, tone: UIColor
+        init(back: CGImage, plain: CGImage, subject: CGImage?, energy: Double, beats: Int, dark: Bool, tint: UIColor, tone: UIColor) {
+            self.back = back; self.plain = plain; self.subject = subject; self.energy = energy; self.beats = beats; self.dark = dark; self.tint = tint; self.tone = tone
         }
     }
     private static var cache: (key: String, layers: Layers)?
@@ -1040,7 +1056,7 @@ enum IPodLiving {
         }
         let beats = max(4, Int((bpm * loopSeconds / 60).rounded()))   // whole beats per loop: the pulse loops cleanly
         let (lum, tint) = palette(src)
-        let l = Layers(back: back, subject: subject, energy: energy, beats: beats, dark: lum < 0.28, tint: tint, tone: IPodMotionArt.deepTone(src))
+        let l = Layers(back: back, plain: scaled(src, maxSide: 1300) ?? src, subject: subject, energy: energy, beats: beats, dark: lum < 0.28, tint: tint, tone: IPodMotionArt.deepTone(src))
         cache = (key, l)
         return l
     }
@@ -1166,26 +1182,27 @@ enum IPodLiving {
 
     /// One frame at loop position t (0..<1), into a top-left (y down) context.
     static func draw(_ src: CGImage, id: String, in cg: CGContext, size: CGSize, t: Double) {
-        let L = layers(src, id: id)
+        let L = layers(src, id: id), P = Prefs.current
         cg.interpolationQuality = .medium
         let W = size.width, H = size.height, tau = 2 * Double.pi
         let s1 = sin(tau * t), c1 = cos(tau * t)
         let calm = 1 - L.energy
         // beat: a quick swell that fades, on each beat; strength from the song's energy
         let beatPhase = (t * Double(L.beats)).truncatingRemainder(dividingBy: 1)
-        let beat = L.energy > 0.35 ? exp(-beatPhase * 6) * (L.energy - 0.3) : 0
+        let beat = P.beat && L.energy > 0.35 ? exp(-beatPhase * 6) * (L.energy - 0.3) : 0
         let breathe = (1 - cos(tau * t)) / 2   // one slow breath per loop
 
         // 1. background: drifts and breathes (more drift on calm songs, a kick on the beat)
-        let amp = CGFloat(0.010 + 0.006 * calm)   // gentle: a few pixels of drift, not a warp
-        let bgScale = CGFloat(1.04 + 0.012 * breathe + 0.006 * beat)
+        let k = CGFloat(P.motion)
+        let amp = CGFloat(0.010 + 0.006 * calm) * k   // gentle: a few pixels of drift, not a warp
+        let bgScale = 1.02 + CGFloat(0.02 + 0.012 * breathe + 0.006 * beat) * k
         let bgRect = CGRect(x: 0, y: 0, width: W, height: H).applying(
             CGAffineTransform(translationX: -W * (bgScale - 1) / 2 + W * amp * CGFloat(s1), y: -H * (bgScale - 1) / 2 + H * amp * 0.6 * CGFloat(c1)))
-        fill(L.back, CGRect(origin: bgRect.origin, size: CGSize(width: W * bgScale, height: H * bgScale)), in: cg)
+        fill(P.depth && L.subject != nil ? L.back : L.plain, CGRect(origin: bgRect.origin, size: CGSize(width: W * bgScale, height: H * bgScale)), in: cg)
 
         // 2. subject: floats forward, moving against the background for depth, with a soft shadow behind it
-        if let subj = L.subject {
-            let fgScale = CGFloat(1.05 + 0.018 * breathe + 0.01 * beat)   // only a touch more than the background: reads as closer without warping
+        if P.depth, let subj = L.subject {
+            let fgScale = 1.02 + CGFloat(0.03 + 0.018 * breathe + 0.01 * beat) * k   // only a touch more than the background: reads as closer without warping
             let off = CGPoint(x: -W * amp * 0.8 * CGFloat(s1), y: -H * amp * 0.4 * CGFloat(c1))
             let r = CGRect(x: -W * (fgScale - 1) / 2 + off.x, y: -H * (fgScale - 1) / 2 + off.y, width: W * fgScale, height: H * fgScale)
             fill(subj, r, in: cg)   // its shadow is already drawn in
@@ -1194,7 +1211,7 @@ enum IPodLiving {
         // 3. light: a leak in the cover's own colour circling the frame (calm songs), a flash on the beat (energetic)
         let space = CGColorSpaceCreateDeviceRGB()
         cg.saveGState(); cg.setBlendMode(.screen)
-        if calm > 0.3 {
+        if P.light && calm > 0.3 {
             let p = CGPoint(x: W * (0.5 + 0.45 * CGFloat(c1)), y: H * (0.35 + 0.3 * CGFloat(s1)))
             if let g = CGGradient(colorsSpace: space, colors: [L.tint.withAlphaComponent(CGFloat(0.22 * calm)).cgColor,
                                                                 L.tint.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1]) {
@@ -1206,7 +1223,7 @@ enum IPodLiving {
         }
         // a glint sweeping across once per loop
         let gx = W * CGFloat(-0.4 + 1.8 * t)
-        if let g = CGGradient(colorsSpace: space, colors: [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: 0.10).cgColor,
+        if P.light, let g = CGGradient(colorsSpace: space, colors: [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: 0.10).cgColor,
                                                             UIColor(white: 1, alpha: 0).cgColor] as CFArray, locations: [0, 0.5, 1]) {
             cg.drawLinearGradient(g, start: CGPoint(x: gx - W * 0.25, y: 0), end: CGPoint(x: gx + W * 0.25, y: H * 0.35), options: [])
         }
@@ -1215,7 +1232,7 @@ enum IPodLiving {
         // 4. particles: stars twinkling on dark covers, else dust rising slowly (more on calm songs)
         var seed: UInt64 = 0x9E3779B97F4A7C15 &* UInt64(truncatingIfNeeded: id.hashValue | 1)
         func rnd() -> Double { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return Double(seed % 10_000) / 10_000 }
-        let count = L.dark ? 70 : Int(20 + 40 * calm)
+        let count = !P.particles ? 0 : L.dark ? 70 : Int(20 + 40 * calm)
         for _ in 0..<count {
             let x0 = rnd(), y0 = rnd(), size0 = 1.5 + rnd() * 3.5, phase = rnd(), speed = Double(1 + Int(rnd() * 3))
             if L.dark {
