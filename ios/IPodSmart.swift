@@ -218,7 +218,7 @@ enum IPodMotionArt {
             .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
             .map { Int($0.timeIntervalSince1970) } ?? 0
         let st = style
-        let key = "v6-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
+        let key = "v7-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
         // the same song keeps the very same artwork object: Now Playing is refreshed on every play, pause and seek,
         // and handing iOS a new object each time can make it start over and never get to the video
@@ -1177,16 +1177,16 @@ enum IPodLiving {
         let breathe = (1 - cos(tau * t)) / 2   // one slow breath per loop
 
         // 1. background: drifts and breathes (more drift on calm songs, a kick on the beat)
-        let amp = CGFloat(0.028 + 0.017 * calm)
-        let bgScale = CGFloat(1.10 + 0.03 * breathe + 0.02 * beat)
+        let amp = CGFloat(0.010 + 0.006 * calm)   // gentle: a few pixels of drift, not a warp
+        let bgScale = CGFloat(1.04 + 0.012 * breathe + 0.006 * beat)
         let bgRect = CGRect(x: 0, y: 0, width: W, height: H).applying(
             CGAffineTransform(translationX: -W * (bgScale - 1) / 2 + W * amp * CGFloat(s1), y: -H * (bgScale - 1) / 2 + H * amp * 0.6 * CGFloat(c1)))
         fill(L.back, CGRect(origin: bgRect.origin, size: CGSize(width: W * bgScale, height: H * bgScale)), in: cg)
 
         // 2. subject: floats forward, moving against the background for depth, with a soft shadow behind it
         if let subj = L.subject {
-            let fgScale = CGFloat(1.13 + 0.04 * breathe + 0.04 * beat)   // the subject breathes more than the background: it reads as closer
-            let off = CGPoint(x: -W * amp * 0.9 * CGFloat(s1), y: -H * amp * 0.5 * CGFloat(c1))
+            let fgScale = CGFloat(1.05 + 0.018 * breathe + 0.01 * beat)   // only a touch more than the background: reads as closer without warping
+            let off = CGPoint(x: -W * amp * 0.8 * CGFloat(s1), y: -H * amp * 0.4 * CGFloat(c1))
             let r = CGRect(x: -W * (fgScale - 1) / 2 + off.x, y: -H * (fgScale - 1) / 2 + off.y, width: W * fgScale, height: H * fgScale)
             fill(subj, r, in: cg)   // its shadow is already drawn in
         }
@@ -1202,7 +1202,7 @@ enum IPodLiving {
             }
         }
         if beat > 0.01 {
-            cg.setFillColor(L.tint.withAlphaComponent(CGFloat(beat * 0.25)).cgColor); cg.fill(CGRect(origin: .zero, size: size))
+            cg.setFillColor(L.tint.withAlphaComponent(CGFloat(beat * 0.12)).cgColor); cg.fill(CGRect(origin: .zero, size: size))
         }
         // a glint sweeping across once per loop
         let gx = W * CGFloat(-0.4 + 1.8 * t)
