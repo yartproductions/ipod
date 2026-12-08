@@ -6,6 +6,7 @@ import MapKit
 import UserNotifications
 import MediaPlayer
 import UIKit
+import MetricKit
 
 // MARK: - Expiry reminder
 
@@ -288,5 +289,153 @@ enum IPodMotionArt {
             old.forEach { try? FileManager.default.removeItem(at: $0) }
         }
         return true
+    }
+}
+
+// MARK: - Crash reports you can find from the Mac
+
+
+/// Writes crash reports and a short activity log into Documents/Crash Reports, which File Sharing shows in
+/// Finder (iPhone › Files › iPod). Covers:
+/// - real crashes (Apple's own diagnostics via MetricKit, delivered on the next launch),
+/// - Objective-C exceptions and fatal signals (written the moment they happen),
+/// - the app ending while it was open without a crash (usually iOS closing it for memory),
+/// - the page inside the app dying (the "screen goes dark" case) and page errors.
+final class IPodCrashLog: NSObject, MXMetricManagerSubscriber {
+    static let shared = IPodCrashLog()
+    static let folder: URL = {
+        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Crash Reports")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    private static var activity: URL { folder.appendingPathComponent("activity.log") }
+    private let io = DispatchQueue(label: "ipod.crashlog")
+    private static var signalFD: Int32 = -1
+    private let openKey = "ipod.crashlog.open"
+
+    private static let stampFmt: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH.mm.ss"; return f
+    }()
+    private static var version: String {
+        let i = Bundle.main.infoDictionary ?? [:]
+        return "\(i["CFBundleShortVersionString"] ?? "?") (\(i["CFBundleVersion"] ?? "?")) · iOS \(UIDevice.current.systemVersion) · \(UIDevice.current.model)"
+    }
+
+    func install() {
+        // 1. the last run ended while open with no crash written: say so, with the activity leading up to it
+        let d = UserDefaults.standard
+        if d.bool(forKey: openKey) {
+            write(name: "ended-unexpectedly", text: """
+            The iPod app stopped while it was open, without a crash report from the app itself.
+            Usually this means iOS closed it (memory, a watchdog timeout) or it was force-quit while in front.
+            Apple's own report for it, if there is one, arrives in this folder on a later launch.
+
+            Last activity:
+            \(Self.tail(lines: 60))
+            """)
+        }
+        d.set(true, forKey: openKey)
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+            UserDefaults.standard.set(false, forKey: self?.openKey ?? ""); self?.log("went to background")
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+            UserDefaults.standard.set(true, forKey: self?.openKey ?? ""); self?.log("came to foreground")
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+            UserDefaults.standard.set(false, forKey: self?.openKey ?? "")
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.log("memory warning")
+        }
+
+        // 2. Apple's crash / hang diagnostics
+        MXMetricManager.shared.add(self)
+
+        // 3. exceptions and fatal signals, written straight away
+        NSSetUncaughtExceptionHandler { e in
+            let text = """
+            Uncaught exception: \(e.name.rawValue)
+            Reason: \(e.reason ?? "-")
+
+            \(e.callStackSymbols.joined(separator: "\n"))
+
+            Last activity:
+            \(IPodCrashLog.tail(lines: 40))
+            """
+            IPodCrashLog.shared.writeNow(name: "crash-exception", text: text)
+        }
+        let path = Self.folder.appendingPathComponent("crash-signal-\(Self.stampFmt.string(from: Date())).txt").path
+        Self.signalFD = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)   // pre-opened: a signal handler can't open files safely
+        for sig in [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE] {
+            signal(sig) { s in
+                let fd = IPodCrashLog.signalFD
+                if fd >= 0 {
+                    let head = "iPod app crashed (signal \(s)). Stack:\n"
+                    head.withCString { _ = Darwin.write(fd, $0, strlen($0)) }
+                    var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
+                    let n = backtrace(&frames, 64)
+                    backtrace_symbols_fd(&frames, n, fd)
+                    close(fd)
+                    IPodCrashLog.signalFD = -1
+                }
+                signal(s, SIG_DFL); raise(s)
+            }
+        }
+        // the pre-opened file stays empty unless a signal fires: clear old empty ones
+        if let all = try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: [.fileSizeKey]) {
+            for f in all where f.lastPathComponent.hasPrefix("crash-signal-") && f.path != path
+                && ((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 1) == 0 { try? FileManager.default.removeItem(at: f) }
+        }
+        log("launched · \(Self.version)")
+    }
+
+    /// One line in activity.log (kept to the last ~300 KB).
+    func log(_ line: String) {
+        let stamp = Self.stampFmt.string(from: Date())
+        io.async {
+            let url = Self.activity
+            let data = Data("[\(stamp)] \(line)\n".utf8)
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile(); h.write(data); try? h.close()
+            } else { try? data.write(to: url) }
+            if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber, size.intValue > 300_000,
+               let all = try? Data(contentsOf: url) { try? all.suffix(150_000).write(to: url) }
+        }
+    }
+
+    private static func tail(lines: Int) -> String {
+        guard let s = try? String(contentsOf: activity, encoding: .utf8) else { return "(none)" }
+        return s.split(separator: "\n").suffix(lines).joined(separator: "\n")
+    }
+
+    func write(name: String, text: String) { io.async { self.writeNow(name: name, text: text) } }
+    func writeNow(name: String, text: String) {
+        let url = Self.folder.appendingPathComponent("\(name)-\(Self.stampFmt.string(from: Date())).txt")
+        try? "iPod \(Self.version)\n\n\(text)\n".write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    // Apple's diagnostics: crashes, hangs, CPU/disk exceptions, each with a readable summary plus the full JSON.
+    func didReceive(_ payloads: [MXDiagnosticPayload]) {
+        for p in payloads {
+            for c in p.crashDiagnostics ?? [] {
+                let m = c.metaData
+                let summary = """
+                Crash (from iOS)
+                Exception type: \(c.exceptionType.map { "\($0)" } ?? "-")  code: \(c.exceptionCode.map { "\($0)" } ?? "-")  signal: \(c.signal.map { "\($0)" } ?? "-")
+                Reason: \(c.terminationReason ?? "-")
+                \(c.exceptionReason.map { "Exception: \($0.className) \($0.composedMessage)" } ?? "")
+                App: \(m.applicationBuildVersion) · OS: \(m.osVersion) · Device: \(m.deviceType)
+
+                Full report (JSON):
+                """
+                write(name: "crash", text: summary + "\n" + String(decoding: c.jsonRepresentation(), as: UTF8.self))
+            }
+            for h in p.hangDiagnostics ?? [] {
+                write(name: "hang", text: "The app froze for \(h.hangDuration)\n\n" + String(decoding: h.jsonRepresentation(), as: UTF8.self))
+            }
+            for e in p.cpuExceptionDiagnostics ?? [] {
+                write(name: "cpu", text: "Used too much CPU\n\n" + String(decoding: e.jsonRepresentation(), as: UTF8.self))
+            }
+        }
     }
 }
