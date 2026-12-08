@@ -85,3 +85,13 @@ targets:
         CFBundleDisplayName: iPod
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+schemes:
+  # Explicit so regenerating the project always gives the app scheme (not just the widget's).
+  IPod:
+    build:
+      targets:
+        IPod: all
+    run:
+      config: Debug
+    archive:
+      config: Release
