@@ -19,6 +19,7 @@ targets:
       - path: IPodLive.swift
       - path: IPodMusicStore.swift
       - path: IPodPlayer.swift
+      - path: IPodSmart.swift
       - path: Assets.xcassets
     dependencies:
       - target: IPodWidget
@@ -52,6 +53,7 @@ targets:
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
         UIBackgroundModes: [audio]
+        NSLocationWhenInUseUsageDescription: Moments checks if you're near a park, beach or the water, or on the move, to pick music that fits.
         NSAlarmKitUsageDescription: The iPod uses alarms to wake you up with your music, even when your iPhone is locked or on Silent.
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
@@ -83,3 +85,13 @@ targets:
         CFBundleDisplayName: iPod
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+schemes:
+  # Explicit so regenerating the project always gives the app scheme (not just the widget's).
+  IPod:
+    build:
+      targets:
+        IPod: all
+    run:
+      config: Debug
+    archive:
+      config: Release

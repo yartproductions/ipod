@@ -1312,7 +1312,7 @@ function onActiveAudio(event,handler){
 }
 let songs=[], queue=[], qi=-1, stack=[], scrub=false, volTimer=null, voTimer=null;
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-let settings=Object.assign({clicker:true,haptics:true,shuffle:false,repeat:'Off',crossfade:0,carPlayMode:false,theme:'Silver',ytKey:'',musicOnly:true,showYouTube:false,hapticStrength:'Strong',hapticFeel:'Crisp',backlight:'20 sec',accel:true,style:'Classic',appearance:'Light',split:'Album Art',menuStyle:'List',npStyle:'Standard',autoArt:true,artworkMode:'Strict',lyricaUrl:'https://ipod-lyrica-api.onrender.com',searchOnline:false,landscape:'Auto',brightScreen:'On',shakeShuffle:'Off',holdPos:'Bottom',lockScreen:'On',lockStyle:'Glass',lcdLyrics:'Off',carView:'Auto',carLiveMode:'In Car',carLyrics:'Off',resume:'On',boot:'On',wear:'Natural',ripples:'On',glare:'On',eq:'Off',eqCustom:[0,0,0,0,0,0,0,0,0,0],autoplay:'On'},ls.get('ipod.settings',{}));
+let settings=Object.assign({clicker:true,haptics:true,shuffle:false,repeat:'Off',crossfade:0,carPlayMode:false,theme:'Silver',ytKey:'',musicOnly:true,showYouTube:false,hapticStrength:'Strong',hapticFeel:'Crisp',backlight:'20 sec',accel:true,style:'Classic',appearance:'Light',split:'Album Art',menuStyle:'List',npStyle:'Standard',autoArt:true,artworkMode:'Strict',lyricaUrl:'https://ipod-lyrica-api.onrender.com',searchOnline:false,landscape:'Auto',brightScreen:'On',shakeShuffle:'Off',holdPos:'Bottom',lockScreen:'On',lockStyle:'Glass',lcdLyrics:'Off',carView:'Auto',carLiveMode:'In Car',carLyrics:'Off',resume:'On',boot:'On',wear:'Natural',ripples:'On',glare:'On',eq:'Off',eqCustom:[0,0,0,0,0,0,0,0,0,0],autoplay:'On',moments:'On'},ls.get('ipod.settings',{}));
 if(!settings.lyricaUrl)settings.lyricaUrl='https://ipod-lyrica-api.onrender.com';
 if(settings.split===true)settings.split='Album Art';if(settings.split===false)settings.split='Off';
 const saveSettings=()=>ls.set('ipod.settings',settings);
@@ -1646,7 +1646,8 @@ function autoplayMore(){
   const inQ=new Set(queue.map(x=>x.id)),pool=songs.filter(x=>!x.deleted&&!inQ.has(x.id)&&!isYT(x));if(!pool.length)return;
   const album=last.album?albumSort(pool.filter(x=>x.album===last.album)).filter(x=>!(last.track>0)||!(x.track>0)||x.track>last.track):[];
   const artist=shuffled(pool.filter(x=>last.artist&&x.artist===last.artist&&!album.includes(x)));
-  const rest=shuffled(pool.filter(x=>!album.includes(x)&&!artist.includes(x)));
+  if(momentMode){const more=momentPicks(pool,12);if(more.length){queue.push(...more);try{setSession()}catch(e){}}return}
+  const rest=smartShuffle(pool.filter(x=>!album.includes(x)&&!artist.includes(x)));
   const more=[...album,...artist,...rest].slice(0,20);
   if(more.length){queue.push(...more);try{setSession()}catch(e){}}
 }
@@ -1882,12 +1883,37 @@ function setSession(){
 }
 
 function shuffled(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a}
+/* Smart shuffle: random, but it feels fresh. Songs you haven't heard in a while come up more, songs from the
+   last couple of days come up less, favorites and high ratings get a nudge, and the same artist or album is
+   kept apart so a run of songs never clumps together. */
+function smartShuffle(pool){
+  pool=pool.filter(Boolean);if(pool.length<3)return shuffled(pool);
+  const now=Date.now(),last=new Map();
+  for(const e of listened)if(e&&e.id&&e.at&&!last.has(e.id))last.set(e.id,e.at);
+  const DAYMS=864e5;
+  const weight=x=>{
+    const at=last.get(x.id);let w=1;
+    if(!at)w*=2.2;else{const d=(now-at)/DAYMS;w*=d<1?0.15:d<3?0.4:d<7?0.75:d<21?1.3:1.9}
+    if(x.favorite)w*=1.35;if(x.rating)w*=0.7+0.15*x.rating;
+    return w};
+  // weighted random order (each song's key = random^(1/weight))
+  const ranked=pool.map(x=>({x,k:Math.pow(Math.random(),1/weight(x))})).sort((a,b)=>b.k-a.k).map(o=>o.x);
+  // spread out: skip ahead a little when the next song repeats a recent artist or album
+  const out=[],key=v=>String(v||'').toLowerCase().trim();
+  while(ranked.length){
+    const ra=out.slice(-3).map(x=>key(x.artist)),rb=out.slice(-6).map(x=>key(x.album));
+    let pick=ranked.findIndex((x,i)=>i<12&&!(x.artist&&ra.includes(key(x.artist)))&&!(x.album&&rb.includes(key(x.album))));
+    if(pick<0)pick=0;
+    out.push(ranked.splice(pick,1)[0]);
+  }
+  return out;
+}
 function shuffleAll(){if(!songs.length){push(msgView('No Music','Choose “Add Music” to load songs, or open YouTube.'));return}
-  latestPlayRequest++;importedPlayback=null;queue=shuffled(songs);qi=0;load(true);push(nowView())}
+  latestPlayRequest++;importedPlayback=null;momentMode=null;queue=smartShuffle(liveSongs());qi=0;load(true);push(nowView())}
 function playList(ss,i){
   if(ss.some(s=>s.deleted)){const keep=ss[i];ss=ss.filter(s=>!s.deleted);i=Math.max(0,ss.indexOf(keep));if(!ss.length)return}
-  latestPlayRequest++;importedPlayback=null;
-  if(settings.shuffle){const first=ss[i];queue=[first,...shuffled(ss.filter((_,k)=>k!==i))];qi=0}else{queue=ss.slice();qi=i}
+  latestPlayRequest++;importedPlayback=null;momentMode=null;
+  if(settings.shuffle){const first=ss[i];queue=[first,...smartShuffle(ss.filter((_,k)=>k!==i))];qi=0}else{queue=ss.slice();qi=i}
   load(true);push(nowView())}
 
 /* ---------- YouTube data (official Data API, optional key) ---------- */
@@ -2236,6 +2262,8 @@ function mainMenu(){
   // Short top level; everything else lives one step down.
   return list('iPod',()=>[
     ...(unread()?[{label:'Notifications',icon:'info',val:String(unread()),action:go(notificationsMenu),chev:1}]:[]),
+    {label:'Search',icon:'search',action:go(searchView),chev:1},
+    {label:'Pick for Me',icon:'shuffle',val:momentLabel(),action:()=>startMoment()},
     {label:'Flows',icon:'album',action:go(flowsMenu),chev:1},
     {label:'Music',icon:'music',action:go(musicRootMenu),chev:1},
     ...(qi>=0?[{label:'Now Playing',icon:'play',action:()=>push(nowView()),chev:1}]:[]),
@@ -2253,6 +2281,7 @@ function musicRootMenu(){return list('Music',()=>[
   {label:'Offline Music',icon:'library',action:go(musicMenu),chev:1},
   {label:'Music Home',icon:'music',action:go(musicHome),chev:1},
   {label:'Shuffle Songs',icon:'shuffle',action:()=>shuffleAll()},
+  {label:'Moods',icon:'music',chev:1,action:go(moodsMenu)},
   {label:'DJ Mode',icon:'shuffle',chev:1,action:go(djMenu)},
   {label:'Playlists',icon:'playlist',chev:1,action:go(musicPlaylistsMenu)},
   {label:'Together',icon:'people',val:window.ipodListen?.role==='host'?'Hosting':window.ipodListen?.role==='guest'?'Joined':'',chev:1,action:go(musicTogetherMenu)},
@@ -2495,6 +2524,8 @@ function settingsMenu(){
       saveSettings();nativeConfig?.();render();
     }},
     {label:'Equalizer',icon:'music',val:eqName(),chev:1,action:()=>push(eqMenu())},
+    {label:'Moments',val:settings.moments==='Off'?'Off':'On',action:()=>{settings.moments=settings.moments==='Off'?'On':'Off';saveSettings();render()}},
+    ...(appExpiry?[{label:'App Expires',val:expiryLabel(),action:go(()=>msgView('App Expires',expiryText()))}]:[]),
     {label:'Autoplay',val:settings.autoplay==='Off'?'Off':'On',action:()=>{settings.autoplay=settings.autoplay==='Off'?'On':'Off';saveSettings();autoplayMore();render()}},
     {label:'CarPlay Mode',val:nativeCarPlayRoute?'Auto':settings.carPlayMode?'On':'Off',action:()=>{
       if(nativeCarPlayRoute)return;
@@ -3102,7 +3133,7 @@ function lastPlayedMap(){const m=new Map();for(const e of listened)if(!m.has(e.i
 function songListView(title,ss,sub){
   const v=list(title,()=>[
     {label:'Play',icon:'play',val:ss.length+' songs',action:()=>playList(ss,0)},
-    {label:'Shuffle',icon:'shuffle',action:()=>playList(shuffled(ss),0)},
+    {label:'Shuffle',icon:'shuffle',action:()=>playList(smartShuffle(ss),0)},
     {label:'Save as Playlist',icon:'plus',action:()=>{window.ipodPlaylistImport?.saveListeningHistory(title+(sub?' · '+sub:''),ss);setHdrTask('Saved “'+title+'”',1,true);triggerHaptic('success')}},
     ...ss.map((x,i)=>({label:x.title,song:x,action:()=>playList(ss,i)})),
   ]);
@@ -3196,6 +3227,147 @@ function djMenu(){return list('DJ Mode',()=>{const src=djSources();return [
     const off=djOff();off.has(x.id)?off.delete(x.id):off.add(x.id);ls.set('ipod.dj.off',[...off]);render()}}))))},
   {label:'How It Works',chev:1,action:go(msgView('DJ Mode','DJ Mode plays one endless mix that takes turns between all your playlists, so each one gets an equal share however long it is. Songs never repeat close together.'))},
 ]})}
+/* ---------- Moods & Moments: songs sort themselves by feel, and the iPod picks for the moment ---------- */
+// Each downloaded song is listened to once (40 s from the middle) for loudness, tempo and brightness.
+// Moods are worked out relative to your own library, so "calm" means calm for what you listen to.
+const MOODS=['Hype','Upbeat','Intense','Chill','Mellow'];
+const MOOD_INFO={Hype:'Loud and fast. Workouts, hype moments.',Upbeat:'Bright and moving. Good-mood songs.',
+  Intense:'Heavy and driving, darker edge.',Chill:'Easygoing and light. Background, sunny days.',Mellow:'Slow and soft. Late nights, winding down.'};
+const MOOD_KEY='ipod.moods.v1';
+const moodData=ls.get(MOOD_KEY,{});   // id -> {rms,zcr,bpm,punch} | {fail:1} ; plus manual: {set:'Chill'}
+const moodState={running:false,done:0,total:0};
+var momentMode=null;   // set while a Moment mix is playing, so Autoplay keeps following the moment
+function saveMoods(){ls.set(MOOD_KEY,moodData)}
+function moodFeatures(buf){   // web copy of the iPhone app's measurements, for songs that live in the browser
+  const ch=buf.numberOfChannels,rate=buf.sampleRate,len=buf.length;
+  const want=Math.min(len,Math.round(rate*40)),start=Math.max(0,Math.min(len-want,Math.round(len*.3)));
+  const mono=new Float32Array(want);
+  for(let c=0;c<ch;c++){const d=buf.getChannelData(c);for(let i=0;i<want;i++)mono[i]+=d[start+i]/ch}
+  let sq=0,zc=0;for(let i=0;i<want;i++){sq+=mono[i]*mono[i];if(i&&(mono[i-1]<0)!==(mono[i]<0))zc++}
+  const hop=512,frames=Math.floor(want/hop),env=new Float32Array(frames);
+  for(let f=0;f<frames;f++){let e=0;const end=Math.min(want,f*hop+1024);for(let i=f*hop;i<end;i++)e+=mono[i]*mono[i];env[f]=Math.sqrt(e/Math.max(1,end-f*hop))}
+  const on=new Float32Array(frames);for(let f=1;f<frames;f++)on[f]=Math.max(0,env[f]-env[f-1]);
+  const fps=rate/hop;let best=0,lag=0;
+  for(let L=Math.floor(fps*60/180);L<=Math.min(frames-1,Math.floor(fps*60/70));L++){let t=0;for(let f=0;f+L<frames;f++)t+=on[f]*on[f+L];t/=frames-L;if(t>best){best=t;lag=L}}
+  let m=0;for(const v of env)m+=v;m/=Math.max(1,frames);let v2=0;for(const v of env)v2+=(v-m)*(v-m);
+  return {rms:Math.sqrt(sq/want),zcr:zc/(want/rate),bpm:lag?60*fps/lag:0,punch:m?Math.sqrt(v2/Math.max(1,frames))/m:0};
+}
+async function analyzeSong(x){
+  if(isStub(x.blob)&&nstoreH())return await nstore('analyze',{id:nativeSafeId(x.id)});
+  if(!(x.blob instanceof Blob))return null;
+  const Ctx=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!Ctx)return null;
+  const ctx=new Ctx(1,44100,44100);
+  return moodFeatures(await ctx.decodeAudioData(await x.blob.arrayBuffer()));
+}
+async function runMoodScan(){
+  if(moodState.running)return;moodState.running=true;
+  try{
+    const todo=liveSongs().filter(x=>!isYT(x)&&!moodData[x.id]&&(isStub(x.blob)||x.blob instanceof Blob));
+    moodState.total=todo.length;moodState.done=0;
+    for(const x of todo){
+      if(!audio.paused&&audio!==nativeDeck)await new Promise(r=>setTimeout(r,1500));   // stay light while the web player is busy
+      try{const f=await analyzeSong(x);moodData[x.id]=f&&f.rms>0?{rms:+f.rms.toFixed(5),zcr:Math.round(f.zcr),bpm:Math.round(f.bpm),punch:+(+f.punch).toFixed(3)}:{fail:1}}
+      catch(e){moodData[x.id]={fail:1}}
+      moodState.done++;moodCache=null;
+      if(moodState.done%5===0||moodState.done===moodState.total){saveMoods();if(top()?.title==='Moods')render()}
+      await new Promise(r=>setTimeout(r,60));
+    }
+  }finally{moodState.running=false;saveMoods()}
+}
+// percentiles across the library -> a mood per song (cached until something new is measured)
+var moodCache=null;
+function moodOf(x){
+  if(!x)return null;const d=moodData[x.id];if(!d)return null;if(d.set)return d.set;if(d.fail)return null;
+  if(!moodCache){
+    const ms=Object.values(moodData).filter(m=>m&&!m.fail&&!m.set&&m.rms>0);
+    const sorted=k=>ms.map(m=>m[k]).sort((a,b)=>a-b);
+    moodCache={rms:sorted('rms'),zcr:sorted('zcr'),punch:sorted('punch'),out:new Map()};
+  }
+  if(moodCache.out.has(x.id))return moodCache.out.get(x.id);
+  const pct=(arr,v)=>{if(arr.length<2)return .5;let lo=0,hi=arr.length;while(lo<hi){const m=(lo+hi)>>1;arr[m]<v?lo=m+1:hi=m}return lo/arr.length};
+  const loud=pct(moodCache.rms,d.rms),bright=pct(moodCache.zcr,d.zcr),punch=pct(moodCache.punch,d.punch);
+  const fast=d.bpm?Math.min(1,Math.max(0,(d.bpm-75)/85)):.5;
+  const energy=.5*loud+.3*fast+.2*punch;
+  const mood=energy>.7?'Hype':energy>.5?(bright>.45?'Upbeat':'Intense'):(bright>.5||energy>.38?'Chill':'Mellow');
+  moodCache.out.set(x.id,mood);return mood;
+}
+function songsInMood(...ms){return liveSongs().filter(x=>!isYT(x)&&ms.includes(moodOf(x)))}
+function setMood(x,m){moodData[x.id]=m?{...(moodData[x.id]||{}),set:m}:(({set,...rest})=>rest)(moodData[x.id]||{});moodCache=null;saveMoods()}
+function moodsMenu(){
+  if(!moodState.running)setTimeout(runMoodScan,0);
+  return list('Moods',()=>{
+    const live=liveSongs().filter(x=>!isYT(x)),known=live.filter(x=>moodOf(x)).length;
+    return [
+      ...(moodState.running||known<live.length?[{label:moodState.running?'Listening to your songs…':'Sorting songs…',val:known+' of '+live.length}]:[]),
+      ...MOODS.map(m=>{const ss=songsInMood(m);return {label:m,icon:'music',val:String(ss.length),chev:1,
+        action:()=>ss.length?push(list(m,()=>[
+          {label:'Play '+m,icon:'shuffle',action:()=>playList(smartShuffle(songsInMood(m)),0)},
+          {label:'About',val:'',action:go(msgView(m,MOOD_INFO[m]))},
+          ...songsInMood(m).slice(0,200).map(x=>({label:x.title||'Untitled',val:x.artist||'',action:()=>playList(songsInMood(m),songsInMood(m).indexOf(x))}))
+        ])):push(msgView(m,'No songs here yet. '+MOOD_INFO[m]))}}),
+      {label:'Pick for Me',icon:'shuffle',val:momentLabel(),action:()=>startMoment()},
+    ];
+  });
+}
+// --- Moments: what fits right now (time of day, and where you are when the iPhone app can tell)
+var placeInfo={at:0};
+async function lookAround(){
+  if(!nstoreH()||settings.moments==='Off')return placeInfo;
+  if(Date.now()-placeInfo.at<5*60e3)return placeInfo;
+  try{const p=await Promise.race([nstore('place',{}),new Promise((_,j)=>setTimeout(()=>j(new Error('slow')),6000))]);placeInfo={...p,at:Date.now()}}
+  catch(e){placeInfo={at:Date.now(),scenic:false,speed:0}}
+  return placeInfo;
+}
+function currentMoment(){
+  const h=new Date().getHours(),p=placeInfo||{};
+  const moving=(p.speed||0)>7,scenic=!!p.scenic;
+  if(scenic&&moving)return {name:'Scenic Drive',moods:['Upbeat','Chill','Hype']};
+  if(scenic)return {name:p.kind==='water'?'By the Water':'Outdoors',moods:['Chill','Upbeat','Mellow']};
+  if(moving)return {name:'On the Move',moods:['Upbeat','Hype','Intense']};
+  if(h>=5&&h<11)return {name:'Morning',moods:['Upbeat','Chill']};
+  if(h>=11&&h<17)return {name:'Daytime',moods:['Upbeat','Hype','Chill']};
+  if(h>=17&&h<22)return {name:'Evening',moods:['Chill','Upbeat','Mellow']};
+  return {name:'Late Night',moods:['Mellow','Chill']};
+}
+function momentLabel(){return currentMoment().name}
+function momentPicks(pool,n){
+  const m=momentMode||currentMoment(),fit=pool.filter(x=>m.moods.includes(moodOf(x)));
+  // mostly the moment's moods, a few wildcards so it never gets narrow
+  const main=smartShuffle(fit.length>=6?fit:pool),wild=smartShuffle(pool.filter(x=>!fit.includes(x)));
+  const out=[];while(out.length<n&&(main.length||wild.length)){const src=(out.length%5===4&&wild.length)||!main.length?wild:main;out.push(src.shift())}
+  return out;
+}
+async function startMoment(){
+  const live=liveSongs().filter(x=>!isYT(x));
+  if(!live.length){push(msgView('Pick for Me','Add some music first.'));return}
+  if(!moodState.running)setTimeout(runMoodScan,0);
+  const wait=loadingView('Reading the moment…');push(wait);
+  await lookAround();
+  if(top()!==wait)return;pop();
+  const m=currentMoment();
+  latestPlayRequest++;importedPlayback=null;
+  queue=momentPicks(live,25);qi=0;momentMode=m;
+  load(true);push(nowView());
+  toastMoment(m);
+}
+function toastMoment(m){try{setHdrTask(m.name+' · '+m.moods.slice(0,2).join(' & '),1,true)}catch(e){}}
+// --- Expiry: when a free-account build stops opening, so it can be rebuilt in time
+var appExpiry=0;
+function expiryLabel(){if(!appExpiry)return '';const d=new Date(appExpiry),left=appExpiry-Date.now();
+  if(left<=0)return 'Expired';if(left<36e5*36)return Math.max(1,Math.round(left/36e5))+'h left';
+  return d.toLocaleDateString(undefined,{weekday:'short'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}
+function expiryText(){const d=new Date(appExpiry);
+  return 'This iPhone build stops opening '+d.toLocaleString(undefined,{weekday:'long',hour:'numeric',minute:'2-digit'})+
+    '.\n\nBefore then, plug into the Mac and press Run in Xcode. That gives it 7 more days. Your music and settings stay.\n\nYou\'ll get a notification a day before and 3 hours before.'}
+setTimeout(async()=>{
+  if(!nstoreH())return;
+  try{const r=await nstore('expiry',{});appExpiry=r&&r.at||0}catch(e){}
+  if(appExpiry&&appExpiry-Date.now()<36e5*30&&ls.get('ipod.expiry.warned',0)!==appExpiry){
+    ls.set('ipod.expiry.warned',appExpiry);push(msgView('Rebuild Soon',expiryText()))}
+  if(settings.moments!=='Off')setTimeout(runMoodScan,8000);
+},3000);
+if(!window.webkit?.messageHandlers?.ipodStore)setTimeout(()=>{if(settings.moments!=='Off')runMoodScan()},15000);
+window.ipodSmart=Object.freeze({smartShuffle,moodOf,moodData,moodState,runMoodScan,currentMoment,momentPicks,hdArtUrl:u=>hdArtUrl(u),startMoment,songs:()=>songs,queue:()=>queue,momentMode:()=>momentMode,resetMoods:()=>{moodCache=null}});
 /* ---------- Song Memories: a short note pinned to a song, shown when it plays ---------- */
 const MEMO_KEY='ipod.memories';
 const memoKey=s=>s&&(s.id||((s.title||'')+'|'+(s.artist||'')).toLowerCase());
@@ -4165,8 +4337,12 @@ async function runNativeMove(){
 }
 // keep the Lock Screen / CarPlay cover in step when a song's artwork changes
 let nativeCoverKey='';
-setInterval(()=>{if(audio!==nativeDeck)return;const x=cur();if(!x)return;const a=artFor(x),k=x.id+'|'+a;if(k===nativeCoverKey)return;nativeCoverKey=k;
-  smallJpeg(a,320,d=>{if(d)nstore('art',{id:nativeSafeId(x.id),data:d}).catch(()=>{})})},2000);
+// Lock Screen art is sent big (1200 px) so iOS can show it full screen, from the sharpest copy we can get.
+const hdArtUrl=u=>String(u||'').replace(/\/\d{2,4}x\d{2,4}bb(\.\w+)?$/,(m,e)=>'/1200x1200bb'+(e||'.jpg')).replace(/\/(hq|mq|sd)default\.jpg/,'/maxresdefault.jpg');
+setInterval(()=>{if(audio!==nativeDeck)return;const x=cur();if(!x)return;const a=artFor(x),k='hd|'+x.id+'|'+a;if(k===nativeCoverKey)return;nativeCoverKey=k;
+  const send=d=>{if(d)nstore('art',{id:nativeSafeId(x.id),data:d}).catch(()=>{})};
+  const hd=hdArtUrl(a);
+  if(hd!==a)smallJpeg(hd,1200,d=>d?send(d):smallJpeg(a,1200,send));else smallJpeg(a,1200,send)},2000);
 function nativePlayerView(){
   return list('iPhone App Player',()=>{
     const inApp=songs.filter(x=>!x.deleted&&nativeIds.has(x.id)).length,all=songs.filter(x=>!x.deleted&&(x.blob instanceof Blob||isStub(x.blob))).length;
@@ -6213,7 +6389,7 @@ function flowCollection(v){
   return list.length?{name:card.album||'',songs:list}:null;
 }
 function playCollection(c,how){
-  const ss=how==='shuffle'?shuffled(c.songs):settings.shuffle?c.songs.slice():albumSort(c.songs);
+  const ss=how==='shuffle'?smartShuffle(c.songs):settings.shuffle?c.songs.slice():albumSort(c.songs);
   playList(ss,0);
   mixQueue=how==='mix'?queue:null;
   if(how==='mix'){if(crossfadeEnabled())prepareCrossfade();nativeConfig(true);setHdrTask('Crossfade Mix · '+c.name,1,true)}

@@ -13,6 +13,7 @@ struct IPodApp: App {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         IPodAlarm.shared.install()   // wake-up alarm notifications start the music
+        IPodExpiry.schedule()        // warn before the free-account signing runs out
     }
 
     var body: some Scene {
