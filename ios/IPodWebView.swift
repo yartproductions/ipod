@@ -186,6 +186,8 @@ struct IPodWebView: UIViewRepresentable {
                     IPodVideo.shared.play(url: url, headers: headers, title: b["title"] as? String ?? "", start: (b["start"] as? NSNumber)?.doubleValue ?? 0,
                                           from: top) { result in reply(result, nil) }
                 case "torbox": IPodTorBox.call(b, reply)
+                case "locConfig": IPodLocShare.shared.configure(b, reply)
+                case "locStatus": reply(IPodLocShare.shared.status(), nil)
                 case "torboxKey":
                     if let k = b["set"] as? String { IPodSecrets.set(IPodTorBox.keyName, k.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     reply(IPodTorBox.hasKey, nil)

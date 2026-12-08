@@ -560,3 +560,192 @@ enum IPodTorBox {
         }.resume()
     }
 }
+
+// MARK: - Friends live location (approximate, battery-friendly, keeps going when the app is closed)
+
+/// Shares a rounded (~1 km) location with the friends you picked. iOS wakes the app for significant moves and
+/// visits even when it's closed; each update goes to Firestore with your Friends sign-in, and friends who
+/// shared with you are checked for "nearby" alerts.
+final class IPodLocShare: NSObject, CLLocationManagerDelegate {
+    static let shared = IPodLocShare()
+    private let manager = CLLocationManager()
+    private let d = UserDefaults.standard
+    private let project = "ipod-friends", apiKey = "AIzaSyDSMe2R6QTVd3htWfP7-ScKMZyWd5dePNU"
+    private let referer = "https://yartproductions.github.io/"
+    private var idToken: (token: String, until: Date)?
+    private var lastSent: (at: Date, lat: Double, lng: Double)?
+    private var foregroundTimer: Timer?
+
+    var on: Bool { d.bool(forKey: "ipod.loc.on") }
+    private var uid: String { d.string(forKey: "ipod.loc.uid") ?? "" }
+    private var name: String { d.string(forKey: "ipod.loc.name") ?? "" }
+    private var alerts: Bool { d.object(forKey: "ipod.loc.alerts") as? Bool ?? true }
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer   // approximate is all we share
+        manager.pausesLocationUpdatesAutomatically = true
+    }
+
+    /// Called at launch (also when iOS relaunches the app in the background for a move).
+    func resume() {
+        guard on else { return }
+        manager.startMonitoringSignificantLocationChanges()
+        manager.startMonitoringVisits()
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.foreground(true) }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.foreground(false) }
+        if UIApplication.shared.applicationState == .active { foreground(true) }
+    }
+
+    private func foreground(_ active: Bool) {
+        foregroundTimer?.invalidate(); foregroundTimer = nil
+        guard active, on else { return }
+        manager.requestLocation()
+        foregroundTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in self?.manager.requestLocation() }
+    }
+
+    func configure(_ b: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        if let u = b["uid"] as? String { d.set(u, forKey: "ipod.loc.uid") }
+        if let n = b["name"] as? String { d.set(n, forKey: "ipod.loc.name") }
+        if let a = b["alerts"] as? Bool { d.set(a, forKey: "ipod.loc.alerts") }
+        if let t = b["refreshToken"] as? String, !t.isEmpty { IPodSecrets.set("friends.refresh", t); idToken = nil }
+        if let want = b["on"] as? Bool {
+            d.set(want, forKey: "ipod.loc.on")
+            if want {
+                UIDevice.current.isBatteryMonitoringEnabled = true
+                if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+                else if manager.authorizationStatus == .authorizedWhenInUse { manager.requestAlwaysAuthorization() }
+                resume(); lastSent = nil; manager.requestLocation()
+            } else {
+                manager.stopMonitoringSignificantLocationChanges(); manager.stopMonitoringVisits()
+                foregroundTimer?.invalidate(); foregroundTimer = nil
+            }
+        }
+        reply(status(), nil)
+    }
+
+    func status() -> [String: Any] {
+        let a: String
+        switch manager.authorizationStatus {
+        case .authorizedAlways: a = "always"
+        case .authorizedWhenInUse: a = "whenInUse"
+        case .denied, .restricted: a = "denied"
+        default: a = "notDetermined"
+        }
+        var r: [String: Any] = ["on": on, "auth": a, "alerts": alerts]
+        if let l = lastSent { r["lastSent"] = l.at.timeIntervalSince1970 * 1000 }
+        return r
+    }
+
+    func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        guard on else { return }
+        if m.authorizationStatus == .authorizedWhenInUse { m.requestAlwaysAuthorization() }   // ask for "Always" next, so it works when closed
+        if m.authorizationStatus == .authorizedWhenInUse || m.authorizationStatus == .authorizedAlways { m.requestLocation() }
+    }
+    func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) { if let x = l.last { handle(x) } }
+    func locationManager(_ m: CLLocationManager, didVisit v: CLVisit) {
+        handle(CLLocation(latitude: v.coordinate.latitude, longitude: v.coordinate.longitude))
+    }
+    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}
+
+    private func handle(_ loc: CLLocation) {
+        guard on, !uid.isEmpty else { return }
+        // approximate: snap to a ~1 km grid before it ever leaves the phone
+        let lat = (loc.coordinate.latitude * 100).rounded() / 100, lng = (loc.coordinate.longitude * 100).rounded() / 100
+        if let s = lastSent, Date().timeIntervalSince(s.at) < 90, s.lat == lat, s.lng == lng { return }
+        lastSent = (Date(), lat, lng)
+        var task: UIBackgroundTaskIdentifier = .invalid
+        task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+        Task {
+            defer { UIApplication.shared.endBackgroundTask(task) }
+            do {
+                let token = try await self.token()
+                try await self.upload(lat: lat, lng: lng, token: token)
+                if self.alerts { try? await self.checkNearby(lat: lat, lng: lng, token: token) }
+            } catch { IPodCrashLog.shared.log("location share: \(error.localizedDescription)") }
+        }
+    }
+
+    private func request(_ url: String, body: Data, contentType: String, token: String? = nil) async throws -> Any {
+        var r = URLRequest(url: URL(string: url)!, timeoutInterval: 30)
+        r.httpMethod = "POST"; r.httpBody = body
+        r.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        r.setValue(referer, forHTTPHeaderField: "Referer")
+        if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, resp) = try await URLSession.shared.data(for: r)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            throw NSError(domain: "loc", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code): \(String(decoding: data.prefix(300), as: UTF8.self))"])
+        }
+        return try JSONSerialization.jsonObject(with: data)
+    }
+
+    /// A fresh Firebase sign-in token from the saved refresh token (the same anonymous Friends account).
+    private func token() async throws -> String {
+        if let t = idToken, t.until > Date() { return t.token }
+        guard let refresh = IPodSecrets.get("friends.refresh"), !refresh.isEmpty else {
+            throw NSError(domain: "loc", code: 1, userInfo: [NSLocalizedDescriptionKey: "no Friends sign-in yet (open Friends once)"])
+        }
+        let body = "grant_type=refresh_token&refresh_token=\(refresh.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")"
+        let j = try await request("https://securetoken.googleapis.com/v1/token?key=\(apiKey)", body: Data(body.utf8),
+                                  contentType: "application/x-www-form-urlencoded") as? [String: Any] ?? [:]
+        guard let t = j["id_token"] as? String else { throw NSError(domain: "loc", code: 2, userInfo: [NSLocalizedDescriptionKey: "no token"]) }
+        if let r = j["refresh_token"] as? String { IPodSecrets.set("friends.refresh", r) }
+        let ttl = Double(j["expires_in"] as? String ?? "3600") ?? 3600
+        idToken = (t, Date().addingTimeInterval(ttl - 120))
+        return t
+    }
+
+    private var docBase: String { "projects/\(project)/databases/(default)/documents" }
+
+    private func upload(lat: Double, lng: Double, token: String) async throws {
+        let dev = UIDevice.current
+        let battery = dev.batteryLevel < 0 ? -1 : Int((dev.batteryLevel * 100).rounded())
+        var fields: [String: Any] = [
+            "uid": ["stringValue": uid], "name": ["stringValue": name],
+            "lat": ["doubleValue": lat], "lng": ["doubleValue": lng],
+            "battery": ["integerValue": String(battery)], "charging": ["booleanValue": dev.batteryState == .charging || dev.batteryState == .full],
+        ]
+        var mask = ["uid", "name", "lat", "lng", "battery", "charging"]
+        if let t = IPodPlayer.shared.nowPlayingForFriends() {
+            fields["song"] = ["mapValue": ["fields": ["title": ["stringValue": t.title], "artist": ["stringValue": t.artist]]]]
+            mask.append("song")
+        }
+        let write: [String: Any] = [
+            "update": ["name": "\(docBase)/locations/\(uid)", "fields": fields],
+            "updateMask": ["fieldPaths": mask],
+            "updateTransforms": [["fieldPath": "at", "setToServerValue": "REQUEST_TIME"]],
+        ]
+        let body = try JSONSerialization.data(withJSONObject: ["writes": [write]])
+        _ = try await request("https://firestore.googleapis.com/v1/\(docBase):commit", body: body, contentType: "application/json", token: token)
+    }
+
+    /// Friends who share with you and are within ~2 km in the last 30 min: one alert per friend every 3 hours.
+    private func checkNearby(lat: Double, lng: Double, token: String) async throws {
+        let q: [String: Any] = ["structuredQuery": ["from": [["collectionId": "locations"]],
+            "where": ["fieldFilter": ["field": ["fieldPath": "viewers"], "op": "ARRAY_CONTAINS", "value": ["stringValue": uid]]]]]
+        let res = try await request("https://firestore.googleapis.com/v1/\(docBase):runQuery",
+                                    body: try JSONSerialization.data(withJSONObject: q), contentType: "application/json", token: token) as? [[String: Any]] ?? []
+        let me = CLLocation(latitude: lat, longitude: lng)
+        let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for row in res {
+            guard let doc = row["document"] as? [String: Any], let f = doc["fields"] as? [String: Any] else { continue }
+            func num(_ k: String) -> Double? { let v = f[k] as? [String: Any]; return (v?["doubleValue"] as? Double) ?? Double(v?["integerValue"] as? String ?? "") }
+            guard let flat = num("lat"), let flng = num("lng"),
+                  let fuid = (f["uid"] as? [String: Any])?["stringValue"] as? String, fuid != uid else { continue }
+            let fname = (f["name"] as? [String: Any])?["stringValue"] as? String ?? "A friend"
+            if let at = (f["at"] as? [String: Any])?["timestampValue"] as? String,
+               let when = iso.date(from: at) ?? ISO8601DateFormatter().date(from: at), Date().timeIntervalSince(when) > 1800 { continue }
+            guard CLLocation(latitude: flat, longitude: flng).distance(from: me) < 2000 else { continue }
+            let key = "ipod.loc.alerted.\(fuid)"
+            if Date().timeIntervalSince1970 - d.double(forKey: key) < 3 * 3600 { continue }
+            d.set(Date().timeIntervalSince1970, forKey: key)
+            let c = UNMutableNotificationContent()
+            c.title = "@\(fname) is nearby"
+            c.body = "You're in the same area. Open the iPod to see what they're playing."
+            c.sound = .default
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "near-\(fuid)", content: c, trigger: nil))
+        }
+    }
+}

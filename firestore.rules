@@ -303,6 +303,26 @@ service cloud.firestore {
         allow list, update: if false;
       }
     }
+    // Friends live location: an approximate spot (the app rounds to ~1 km), shared only with the friends
+    // listed in viewers. The owner writes it; a viewer can read it.
+    match /locations/{uid} {
+      function okLoc(d) {
+        return d.keys().hasOnly(['uid', 'name', 'lat', 'lng', 'at', 'battery', 'charging', 'song', 'viewers'])
+          && d.uid == uid
+          && (!('name' in d) || (d.name is string && d.name.size() <= 20))
+          && (!('lat' in d) || (d.lat is number && d.lat >= -90 && d.lat <= 90))
+          && (!('lng' in d) || (d.lng is number && d.lng >= -180 && d.lng <= 180))
+          && (!('at' in d) || d.at is timestamp)
+          && (!('battery' in d) || (d.battery is int && d.battery >= -1 && d.battery <= 100))
+          && (!('charging' in d) || d.charging is bool)
+          && (!('song' in d) || (d.song is map && d.song.size() <= 2))
+          && (!('viewers' in d) || (d.viewers is list && d.viewers.size() <= 60));
+      }
+      allow create, update: if me(uid) && okLoc(request.resource.data);
+      allow get: if me(uid) || (signedIn() && request.auth.uid in resource.data.viewers);
+      allow list: if signedIn() && request.auth.uid in resource.data.viewers;
+      allow delete: if me(uid);
+    }
     match /{document=**} { allow read, write: if false; }
   }
 }
