@@ -7,6 +7,8 @@ import UserNotifications
 import MediaPlayer
 import UIKit
 import MetricKit
+import Security
+import AVKit
 
 // MARK: - Expiry reminder
 
@@ -437,5 +439,82 @@ final class IPodCrashLog: NSObject, MXMetricManagerSubscriber {
                 write(name: "cpu", text: "Used too much CPU\n\n" + String(decoding: e.jsonRepresentation(), as: UTF8.self))
             }
         }
+    }
+}
+
+// MARK: - Small secrets (Stremio session) kept in the iPhone Keychain, never in the page's storage
+
+
+enum IPodSecrets {
+    private static func query(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.yartproductions.ipod", kSecAttrAccount as String: key]
+    }
+    static func get(_ key: String) -> String? {
+        var q = query(key); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+    static func set(_ key: String, _ value: String?) {
+        SecItemDelete(query(key) as CFDictionary)
+        guard let value, !value.isEmpty else { return }
+        var q = query(key); q[kSecValueData as String] = Data(value.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(q as CFDictionary, nil)
+    }
+}
+
+// MARK: - Native video player for Stremio streams
+
+/// Plays a stream with Apple's own player: HLS, MP4/HEVC, request headers some add-ons need, Picture in Picture
+/// and AirPlay. Reports where you stopped so Continue Watching works.
+final class IPodVideo: NSObject, AVPlayerViewControllerDelegate {
+    static let shared = IPodVideo()
+    private var player: AVPlayer?
+    private var vc: AVPlayerViewController?
+    private var timeObs: Any?
+    private var done: (([String: Any]) -> Void)?
+    private var endObs: NSObjectProtocol?
+    private var ended = false
+
+    func play(url: URL, headers: [String: String], title: String, start: Double, from presenter: UIViewController, done: @escaping ([String: Any]) -> Void) {
+        finish()
+        self.done = done; ended = false
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let item = AVPlayerItem(asset: asset)
+        let meta = AVMutableMetadataItem(); meta.identifier = .commonIdentifierTitle; meta.value = title as NSString
+        item.externalMetadata = [meta]
+        let p = AVPlayer(playerItem: item); player = p
+        let v = AVPlayerViewController(); v.player = p; v.delegate = self
+        v.allowsPictureInPicturePlayback = true; v.canStartPictureInPictureAutomaticallyFromInline = true
+        v.modalPresentationStyle = .fullScreen
+        vc = v
+        endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            self?.ended = true; self?.vc?.dismiss(animated: true) { self?.finish() }
+        }
+        presenter.present(v, animated: true) {
+            if start > 1 { p.seek(to: CMTime(seconds: start, preferredTimescale: 600)) }
+            p.play()
+        }
+        IPodCrashLog.shared.log("video: play \(url.host ?? "?")")
+    }
+
+    func playerViewController(_ playerViewController: AVPlayerViewController,
+                              willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+        coordinator.animate(alongsideTransition: nil) { [weak self] ctx in if !ctx.isCancelled { self?.finish() } }
+    }
+
+    func finish() {
+        guard let p = player else { return }
+        let t = p.currentTime().seconds, d = p.currentItem?.duration.seconds ?? 0
+        let err = p.currentItem?.error?.localizedDescription
+        p.pause()
+        if let endObs { NotificationCenter.default.removeObserver(endObs) }
+        endObs = nil; player = nil; vc = nil
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        var r: [String: Any] = ["time": t.isFinite ? t : 0, "duration": d.isFinite ? d : 0, "ended": ended]
+        if let err { r["error"] = err }
+        let cb = done; done = nil; cb?(r)
     }
 }

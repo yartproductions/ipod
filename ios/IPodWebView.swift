@@ -170,6 +170,23 @@ struct IPodWebView: UIViewRepresentable {
                         DispatchQueue.main.async { reply(r, r == nil ? "unreadable" : nil) }
                     }
                 case "place": IPodPlace.shared.look(reply)
+                case "icon":
+                    let name = (b["name"] as? String).flatMap { $0.isEmpty || $0 == "Classic" ? nil : "AppIcon-" + $0 }
+                    guard UIApplication.shared.supportsAlternateIcons else { reply(nil, "Alternate icons aren't supported here."); return }
+                    UIApplication.shared.setAlternateIconName(name) { err in
+                        DispatchQueue.main.async { reply(err == nil, err?.localizedDescription) }
+                    }
+                case "secretGet": reply(IPodSecrets.get(b["key"] as? String ?? "") ?? "", nil)
+                case "secretSet": IPodSecrets.set(b["key"] as? String ?? "", b["value"] as? String); reply(true, nil)
+                case "video":
+                    guard let s = b["url"] as? String, let url = URL(string: s), url.scheme == "https" || url.scheme == "http",
+                          let root = deviceWebView?.window?.rootViewController else { reply(nil, "bad url"); return }
+                    var top = root; while let p = top.presentedViewController { top = p }
+                    let headers = (b["headers"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
+                    IPodVideo.shared.play(url: url, headers: headers, title: b["title"] as? String ?? "", start: (b["start"] as? NSNumber)?.doubleValue ?? 0,
+                                          from: top) { result in reply(result, nil) }
+                case "iconGet":
+                    reply((UIApplication.shared.alternateIconName ?? "AppIcon-Classic").replacingOccurrences(of: "AppIcon-", with: ""), nil)
                 case "log":
                     IPodCrashLog.shared.log("page: " + String((b["text"] as? String ?? "").prefix(2000)))
                     if b["error"] as? Bool == true { IPodCrashLog.shared.write(name: "page-error", text: b["text"] as? String ?? "") }
