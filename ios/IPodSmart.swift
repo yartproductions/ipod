@@ -206,6 +206,17 @@ enum IPodMotionArt {
     /// One shared Core Image context (each new one costs a lot of memory).
     static let ciContext = CIContext(options: [.cacheIntermediates: false])
     private static var made: [String: MPMediaItemAnimatedArtwork] = [:]
+    /// The song now playing; renders for any other song stop right away (skipping used to pile up 6 renders).
+    private static var current = ""
+    private static let curLock = NSLock()
+    static func isCurrent(_ key: String) -> Bool { curLock.lock(); defer { curLock.unlock() }; return current == key }
+    /// True while the app is in the background; Living (the heavy style) waits for the app to come back.
+    nonisolated(unsafe) static var inBackground = false
+    static let watcher: Void = {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in inBackground = true }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in inBackground = false }
+    }()
     private static let madeLock = NSLock()
 
     struct Look {
@@ -225,6 +236,8 @@ enum IPodMotionArt {
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
         // the same song keeps the very same artwork object: Now Playing is refreshed on every play, pause and seek,
         // and handing iOS a new object each time can make it start over and never get to the video
+        _ = watcher
+        curLock.lock(); current = key; curLock.unlock()
         madeLock.lock(); defer { madeLock.unlock() }
         if let same = made[key] { return same }
         // start making the video now, so it's ready (or nearly) when iOS asks; iOS gives up after about a minute
@@ -457,15 +470,19 @@ enum IPodMotionArt {
         return await withCheckedContinuation { done in
             queue.async {
                 if FileManager.default.fileExists(atPath: url.path) { done.resume(returning: url); return }
+                // skip work for songs that are no longer playing, and heavy Living renders while locked
+                if !isCurrent(key) || (look.style == "living" && inBackground) { done.resume(returning: nil); return }
                 let started = Date()
-                let ok = render(image, look: look, size: size, to: url)
+                let ok = render(image, look: look, size: size, to: url, key: key)
                 IPodCrashLog.shared.log("lock screen art (\(look.style)) \(ok ? "made" : "FAILED") in \(Int(Date().timeIntervalSince(started)))s: \(url.lastPathComponent)")
                 done.resume(returning: ok ? url : nil)
             }
         }
     }
 
-    private static func render(_ image: UIImage, look: Look, size: CGSize, to url: URL) -> Bool {
+    private static func render(_ image: UIImage, look: Look, size: CGSize, to url: URL, key: String) -> Bool {
+        // Living draws many layers per frame: half the frame rate keeps it light (still smooth for gentle motion)
+        let fps: Int32 = look.style == "living" ? 10 : Self.fps
         let tmp = url.deletingPathExtension().appendingPathExtension("part.mp4")
         try? FileManager.default.removeItem(at: tmp)
         guard let writer = try? AVAssetWriter(outputURL: tmp, fileType: .mp4) else { return false }
@@ -482,6 +499,7 @@ enum IPodMotionArt {
         writer.startSession(atSourceTime: .zero)
         let frames = Int(fps) * seconds
         for i in 0..<frames {
+            if !isCurrent(key) || (look.style == "living" && inBackground) { writer.cancelWriting(); try? FileManager.default.removeItem(at: tmp); return false }
             while !input.isReadyForMoreMediaData { usleep(2000) }
             guard let pool = adaptor.pixelBufferPool else { writer.cancelWriting(); return false }
             var pb: CVPixelBuffer?
@@ -498,7 +516,7 @@ enum IPodMotionArt {
             CVPixelBufferUnlockBaseAddress(buf, [])
             if !adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: fps)) { writer.cancelWriting(); return false }
             // breathe between frames: with the phone locked iOS closes apps that keep the CPU busy for too long
-            usleep(25_000)
+            usleep(look.style == "living" ? 40_000 : 25_000)
         }
         input.markAsFinished()
         let sem = DispatchSemaphore(value: 0)
