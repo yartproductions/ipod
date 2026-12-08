@@ -1,6 +1,7 @@
 import Foundation
 import ActivityKit
 import WidgetKit
+import UIKit
 
 /// Takes what the page is playing and keeps the CarPlay widget and the Live Activity up to date.
 @MainActor
@@ -89,12 +90,23 @@ final class IPodLive {
         }
     }
 
+    static func shrink(_ data: Data, to px: CGFloat) -> Data {
+        guard let img = UIImage(data: data), max(img.size.width, img.size.height) * img.scale > px else { return data }
+        let k = px / max(img.size.width, img.size.height)
+        let size = CGSize(width: (img.size.width * k).rounded(), height: (img.size.height * k).rounded())
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        let out = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+        return out.jpegData(compressionQuality: 0.85) ?? data
+    }
+
     /// Writes a `data:image/jpeg;base64,…` URL into the shared folder and returns its file name.
     /// Each write gets a fresh name so the widget never shows a cached old picture.
     private func saveImage(dataURL: String, name: String) -> String? {
         guard let comma = dataURL.firstIndex(of: ","), dataURL.hasPrefix("data:image"),
-              let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
+              let raw = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
               let dir = IPodShared.container else { return nil }
+        // Widgets refuse images over ~1.3 MP, and the Lock Screen cover is now 1200 px: keep a small copy here.
+        let data = Self.shrink(raw, to: 600)
         let file = "\(name)-\(abs(data.hashValue) % 1_000_000).jpg"
         let url = dir.appendingPathComponent(file)
         if !FileManager.default.fileExists(atPath: url.path) {

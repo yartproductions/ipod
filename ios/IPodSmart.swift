@@ -64,6 +64,7 @@ enum IPodMood {
               (try? file.read(into: buf, frameCount: want)) != nil,
               let ch = buf.floatChannelData, buf.frameLength > 0 else { return nil }
         let n = Int(buf.frameLength), chans = Int(buf.format.channelCount)
+        guard n >= 4096, chans > 0 else { return nil }   // a short or unreadable read: skip the song, never crash
 
         // mono mix
         var mono = [Float](repeating: 0, count: n)
