@@ -210,10 +210,13 @@ enum IPodMotionArt {
         let st = style
         let key = "\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
+        // start making the video now, so it's ready (or nearly) when iOS asks; iOS gives up after about a minute
+        let lk = look(image, st, title, artist)
+        Task.detached(priority: .utility) { _ = await video(key: key, image: image, look: lk, size: size) }
         return MPMediaItemAnimatedArtwork(artworkID: key, previewImageRequestHandler: { _ in
-            frame(image, look: look(image, st, title, artist), size: size, t: 0)
+            frame(image, look: lk, size: size, t: 0)
         }, videoAssetFileURLRequestHandler: { _ in
-            await video(key: key, image: image, look: look(image, st, title, artist), size: size)
+            await video(key: key, image: image, look: lk, size: size)
         })
     }
 
