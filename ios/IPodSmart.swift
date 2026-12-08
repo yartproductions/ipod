@@ -210,7 +210,7 @@ enum IPodMotionArt {
             .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
             .map { Int($0.timeIntervalSince1970) } ?? 0
         let st = style
-        let key = "v5-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
+        let key = "v6-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
         // start making the video now, so it's ready (or nearly) when iOS asks; iOS gives up after about a minute
         var lk = look(image, st, title, artist); lk.id = id
@@ -287,12 +287,16 @@ enum IPodMotionArt {
         return UIColor(hue: h, saturation: min(1, sat * 1.1), brightness: min(0.16, b * 0.35), alpha: 1)
     }
 
-    /// Fades the lower part of the frame into `tone`, solid behind where the player sits.
+    /// Fades the lower part of the frame into `tone`, then holds it completely still and solid at the very bottom.
+    /// iOS stretches the frame's bottom edge down behind the see-through player, so anything moving there made
+    /// the player's edges flicker: the last band never moves.
     static func bottomFade(_ cg: CGContext, size: CGSize, tone: UIColor) {
-        let H = size.height
-        guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [tone.withAlphaComponent(0).cgColor,
-              tone.withAlphaComponent(0.85).cgColor, tone.cgColor] as CFArray, locations: [0, 0.55, 1]) else { return }
-        cg.drawLinearGradient(g, start: CGPoint(x: 0, y: H * 0.62), end: CGPoint(x: 0, y: H), options: [.drawsAfterEndLocation])
+        let H = size.height, W = size.width
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [tone.withAlphaComponent(0).cgColor,
+              tone.withAlphaComponent(0.8).cgColor, tone.cgColor] as CFArray, locations: [0, 0.6, 1]) {
+            cg.drawLinearGradient(g, start: CGPoint(x: 0, y: H * 0.58), end: CGPoint(x: 0, y: H * 0.86), options: [])
+        }
+        cg.setFillColor(tone.cgColor); cg.fill(CGRect(x: 0, y: H * 0.86, width: W, height: H * 0.14 + 1))
     }
 
     /// Pre-drawn parts of the vinyl look that don't move, so each video frame only draws the turning label.
