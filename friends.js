@@ -593,27 +593,39 @@ setTimeout(()=>watchNotifications().catch(()=>{}),3000);
 /* ================= live location: approximate, chosen friends, map, nearby ================= */
 const LKEY='ipod.friends.loc';
 const nat=window.webkit?.messageHandlers?.ipodStore,ncall=(op,o)=>nat.postMessage(Object.assign({op},o||{}));
-const locPrefs=()=>{try{return Object.assign({on:false,alerts:true,ghost:false,viewers:[]},JSON.parse(localStorage.getItem(LKEY)||'{}'))}catch(e){return {on:false,alerts:true,ghost:false,viewers:[]}}};
+const LDEF={on:false,alerts:true,ghost:false,viewers:[],close:[],exact:false};
+const locPrefs=()=>{try{const p=Object.assign({},LDEF,JSON.parse(localStorage.getItem(LKEY)||'{}'));p.close=p.close.filter(u=>p.viewers.includes(u));return p}catch(e){return {...LDEF}}};
 const saveLoc=p=>{try{localStorage.setItem(LKEY,JSON.stringify(p))}catch(e){}};
-let friendLocs=new Map(),locWatch=null;   // uid -> {name,lat,lng,at,battery,charging,song}
+let friendLocs=new Map(),friendExact=new Map(),locWatch=null;   // uid -> {name,lat,lng,at,battery,charging,song}; exact: uid -> {lat,lng,at}
 const myLoc={lat:null,lng:null};
 async function pushViewers(){
   const p=locPrefs();await connect();
-  await api.db.collection('locations').doc(account.uid).set({uid:account.uid,name:profile.username,viewers:p.on&&!p.ghost?p.viewers.slice(0,60):[]},{merge:true});
+  const live=p.on&&!p.ghost;
+  await api.db.collection('locations').doc(account.uid).set({uid:account.uid,name:profile.username,viewers:live?p.viewers.slice(0,60):[]},{merge:true});
+  // exact spot: only while the toggle is on, only for close friends; otherwise the document is removed entirely
+  const ex=api.db.collection('locationsExact').doc(account.uid);
+  if(live&&p.exact&&p.close.length)await ex.set({uid:account.uid,viewers:p.close.slice(0,20)},{merge:true});
+  else await ex.delete().catch(()=>{});
 }
 async function nativeLoc(extra){
   if(!nat)return null;const p=locPrefs();
-  return ncall('locConfig',{uid:account.uid,name:profile.username,refreshToken:account.refreshToken||'',alerts:p.alerts,...extra}).catch(()=>null);
+  return ncall('locConfig',{uid:account.uid,name:profile.username,refreshToken:account.refreshToken||'',alerts:p.alerts,exact:!!(p.exact&&p.close.length),...extra}).catch(()=>null);
 }
 const agoText=ms=>{const m=Math.round((Date.now()-ms)/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago'};
 function milesBetween(a,b){const R=3958.8,r=x=>x*Math.PI/180,dl=r(b.lat-a.lat),dn=r(b.lng-a.lng);
   const h=Math.sin(dl/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+/** A friend's best known position: their exact spot if they share it with you and it's recent, else the rough one. */
+function spotOf(f){const e=friendExact.get(f.uid);return e&&Math.abs((e.at||0)-(f.at||0))<15*60000?{...f,lat:e.lat,lng:e.lng,exact:true}:f}
 function distText(f){if(myLoc.lat==null||f.lat==null)return '';const mi=milesBetween(myLoc,f);return mi<1.2?'nearby':mi<10?mi.toFixed(1)+' mi':Math.round(mi)+' mi'}
 function watchLocations(){
   if(locWatch||!api||!account)return;
   try{locWatch=api.db.collection('locations').where('viewers','array-contains',account.uid).onSnapshot(q=>{
     const m=new Map();for(const d of q.docs){const x=d.data();if(x&&x.uid!==account.uid&&typeof x.lat==='number')m.set(x.uid,{...x,at:toMs(x.at)})}
     friendLocs=m;if(top()&&(top().title==='Friends Map'))bridge.render?.();
+  },()=>{});
+  api.db.collection('locationsExact').where('viewers','array-contains',account.uid).onSnapshot(q=>{
+    const m=new Map();for(const d of q.docs){const x=d.data();if(x&&x.uid!==account.uid&&typeof x.lat==='number')m.set(x.uid,{lat:x.lat,lng:x.lng,at:toMs(x.at)})}
+    friendExact=m;if(top()&&(top().title==='Friends Map'))bridge.render?.();
   },()=>{})}catch(e){}
   api.db.collection('locations').doc(account.uid).get().then(d=>{const x=d.data();if(x&&typeof x.lat==='number'){myLoc.lat=x.lat;myLoc.lng=x.lng}}).catch(()=>{});
 }
@@ -628,11 +640,15 @@ async function locationMenu(){
       if(p.on&&!p.viewers.length)return friendPicker();
       return locationMenu()})}]:[]),
     {label:'Who Can See Me',val:p.viewers.length?p.viewers.length+(p.viewers.length===1?' friend':' friends'):'Nobody',chev:1,action:()=>runView('Loading friends…',friendPicker)},
+    {label:'Close Friends',val:p.close.length?String(p.close.length):'None',chev:1,action:()=>runView('Loading friends…',closePicker)},
+    {label:'Exact Spot for Close Friends',val:p.exact&&p.close.length?'On':'Off',action:()=>{
+      if(!p.close.length){push(msgView('Close Friends First','Pick your close friends first. Only they can ever see your exact spot; everyone else keeps seeing the rough area.'));return}
+      runView('Updating…',async()=>{p.exact=!p.exact;saveLoc(p);await pushViewers();await nativeLoc({exact:p.exact});return locationMenu()})}},
     {label:'Ghost Mode',val:p.ghost?'On':'Off',action:()=>runView('Updating…',async()=>{p.ghost=!p.ghost;saveLoc(p);await pushViewers();return locationMenu()})},
     ...(nat?[{label:'Nearby Alerts',val:p.alerts?'On':'Off',action:()=>{p.alerts=!p.alerts;saveLoc(p);nativeLoc({});bridge.render?.()}}]:[]),
     ...(st?[{label:'Permission',val:{always:'Always ✓',whenInUse:'While Using',denied:'Off',notDetermined:'Not asked'}[st.auth]||st.auth,
       action:()=>push(msgView('Location Permission','For updates when the iPod app is closed, choose “Always” in Settings › Privacy & Security › Location Services › iPod.'))}]:[]),
-    {label:'How It Works',action:()=>push(msgView('Live Location','Only the friends you pick can see you, and only roughly (about 1 km, never your exact spot). It updates when you move a good distance, so it’s light on battery, even with the app closed. Ghost Mode hides you from everyone at once without losing your list.'))},
+    {label:'How It Works',action:()=>push(msgView('Live Location','Only the friends you pick can see you, and only roughly (about 1 km, never your exact spot). It updates when you move a good distance, so it’s light on battery, even with the app closed. Ghost Mode hides you from everyone at once without losing your list. Exact spot is off unless you turn it on, and only close friends ever get it.'))},
   ]});
 }
 async function friendPicker(){
@@ -641,18 +657,26 @@ async function friendPicker(){
   return list('Who Can See Me',()=>{const p=locPrefs();return names.map(([u,pr])=>({label:pr?'@'+pr.username:'Friend',thumb:avatarOf(pr),avatar:1,val:p.viewers.includes(u)?'✓ Sees you':'Off',
     action:()=>{p.viewers=p.viewers.includes(u)?p.viewers.filter(x=>x!==u):[...p.viewers,u];saveLoc(p);bridge.render?.();pushViewers().catch(()=>{})}}))});
 }
+async function closePicker(){
+  const p0=locPrefs();if(!p0.viewers.length)return msgView('Close Friends','Close friends are picked from the friends who can see you. Add some under Who Can See Me first.');
+  const names=await Promise.all(p0.viewers.map(async u=>{try{const p=(await api.db.collection('profiles').doc(u).get()).data();return [u,p]}catch(e){return [u,null]}}));
+  return list('Close Friends',()=>{const p=locPrefs();return [...names.map(([u,pr])=>({label:pr?'@'+pr.username:'Friend',thumb:avatarOf(pr),avatar:1,val:p.close.includes(u)?'★ Close':'',
+    action:()=>{p.close=p.close.includes(u)?p.close.filter(x=>x!==u):[...p.close,u].slice(0,20);if(!p.close.length)p.exact=false;saveLoc(p);bridge.render?.();
+      pushViewers().catch(()=>{});nativeLoc({exact:!!(p.exact&&p.close.length)})}})),
+    {label:'About Close Friends',action:()=>push(msgView('Close Friends','Only close friends can see your exact spot, and only while “Exact Spot for Close Friends” is on. Everyone else you share with still sees the rough area (about 1 km).'))}]});
+}
 async function friendsMap(){
   await connect();watchLocations();
   await new Promise(r=>setTimeout(r,600));
   const arts=new Map();
   await Promise.all([...friendLocs.values()].map(async f=>{try{const p=(await api.db.collection('profiles').doc(f.uid).get()).data();const a=await activityOf(f.uid,p);
     const x=a&&a.recent&&a.recent[0];arts.set(f.uid,{avatar:avatarOf(p),art:x&&x.artworkUrl||''})}catch(e){}}));
-  return {type:'map',title:'Friends Map',sel:0,items:()=>{
+  return {type:'map',title:'Friends Map',sel:0,exact:true,items:()=>{
     const out=[];
     if(myLoc.lat!=null)out.push({lat:myLoc.lat,lng:myLoc.lng,me:1,label:'You',sub:locPrefs().on?(locPrefs().ghost?'Ghost Mode · hidden':'Sharing roughly'):'Not sharing',thumb:avatarOf(profile)});
-    for(const f of [...friendLocs.values()].sort((a,b)=>b.at-a.at)){const a=arts.get(f.uid)||{};
+    for(const f of [...friendLocs.values()].map(spotOf).sort((a,b)=>b.at-a.at)){const a=arts.get(f.uid)||{};
       out.push({lat:f.lat,lng:f.lng,label:'@'+f.name+(f.song?' · '+f.song.title:''),thumb:a.art||a.avatar,
-        sub:[distText(f),agoText(f.at),f.battery>=0?(f.charging?'⚡':'🔋')+f.battery+'%':''].filter(Boolean).join(' · '),
+        sub:[f.exact?'📍 exact':'',distText(f),agoText(f.at),f.battery>=0?(f.charging?'⚡':'🔋')+f.battery+'%':''].filter(Boolean).join(' · '),
         action:()=>{const local=f.song&&bridge.findSong?bridge.findSong(f.song.title,f.song.artist):null;
           if(local)bridge.playSong(local);else runView('Loading Friend…',()=>friendCard(f.uid))}})}
     return out},emptyText:'No friends are sharing with you yet.'};
@@ -660,7 +684,7 @@ async function friendsMap(){
 /** Friends sharing with you who are close right now (for Pick for Me's "together" mix). */
 function nearbyNow(){
   if(myLoc.lat==null)return [];
-  return [...friendLocs.values()].filter(f=>Date.now()-f.at<30*60000&&milesBetween(myLoc,f)<1.3);
+  return [...friendLocs.values()].map(spotOf).filter(f=>Date.now()-f.at<30*60000&&milesBetween(myLoc,f)<(f.exact?0.5:1.3));
 }
 async function togetherArtists(){
   const near=nearbyNow();if(!near.length)return null;
