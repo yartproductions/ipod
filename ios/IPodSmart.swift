@@ -658,7 +658,7 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
         var task: UIBackgroundTaskIdentifier = .invalid
         task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
         Task {
-            defer { UIApplication.shared.endBackgroundTask(task) }
+            defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(task) } }
             do {
                 let token = try await self.token()
                 try await self.upload(lat: lat, lng: lng, token: token)
@@ -700,15 +700,18 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
     private var docBase: String { "projects/\(project)/databases/(default)/documents" }
 
     private func upload(lat: Double, lng: Double, token: String) async throws {
-        let dev = UIDevice.current
-        let battery = dev.batteryLevel < 0 ? -1 : Int((dev.batteryLevel * 100).rounded())
+        let (battery, charging, playing) = await MainActor.run { () -> (Int, Bool, (title: String, artist: String)?) in
+            let dev = UIDevice.current
+            return (dev.batteryLevel < 0 ? -1 : Int((dev.batteryLevel * 100).rounded()),
+                    dev.batteryState == .charging || dev.batteryState == .full, IPodPlayer.shared.nowPlayingForFriends())
+        }
         var fields: [String: Any] = [
             "uid": ["stringValue": uid], "name": ["stringValue": name],
             "lat": ["doubleValue": lat], "lng": ["doubleValue": lng],
-            "battery": ["integerValue": String(battery)], "charging": ["booleanValue": dev.batteryState == .charging || dev.batteryState == .full],
+            "battery": ["integerValue": String(battery)], "charging": ["booleanValue": charging],
         ]
         var mask = ["uid", "name", "lat", "lng", "battery", "charging"]
-        if let t = IPodPlayer.shared.nowPlayingForFriends() {
+        if let t = playing {
             fields["song"] = ["mapValue": ["fields": ["title": ["stringValue": t.title], "artist": ["stringValue": t.artist]]]]
             mask.append("song")
         }
