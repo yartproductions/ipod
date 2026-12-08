@@ -580,11 +580,13 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
     private var uid: String { d.string(forKey: "ipod.loc.uid") ?? "" }
     private var name: String { d.string(forKey: "ipod.loc.name") ?? "" }
     private var alerts: Bool { d.object(forKey: "ipod.loc.alerts") as? Bool ?? true }
+    /// Exact spot for close friends only (a separate document only they can read). Off unless toggled.
+    private var exact: Bool { d.bool(forKey: "ipod.loc.exact") }
 
     override init() {
         super.init()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyKilometer   // approximate is all we share
+        manager.desiredAccuracy = UserDefaults.standard.bool(forKey: "ipod.loc.exact") ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyKilometer
         manager.pausesLocationUpdatesAutomatically = true
     }
 
@@ -609,6 +611,12 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
         if let u = b["uid"] as? String { d.set(u, forKey: "ipod.loc.uid") }
         if let n = b["name"] as? String { d.set(n, forKey: "ipod.loc.name") }
         if let a = b["alerts"] as? Bool { d.set(a, forKey: "ipod.loc.alerts") }
+        if let e = b["exact"] as? Bool {
+            d.set(e, forKey: "ipod.loc.exact")
+            manager.desiredAccuracy = e ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyKilometer
+            lastSent = nil
+            if on { manager.requestLocation() }
+        }
         if let t = b["refreshToken"] as? String, !t.isEmpty { IPodSecrets.set("friends.refresh", t); idToken = nil }
         if let want = b["on"] as? Bool {
             d.set(want, forKey: "ipod.loc.on")
@@ -633,7 +641,7 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
         case .denied, .restricted: a = "denied"
         default: a = "notDetermined"
         }
-        var r: [String: Any] = ["on": on, "auth": a, "alerts": alerts]
+        var r: [String: Any] = ["on": on, "auth": a, "alerts": alerts, "exact": exact]
         if let l = lastSent { r["lastSent"] = l.at.timeIntervalSince1970 * 1000 }
         return r
     }
@@ -653,8 +661,11 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
         guard on, !uid.isEmpty else { return }
         // approximate: snap to a ~1 km grid before it ever leaves the phone
         let lat = (loc.coordinate.latitude * 100).rounded() / 100, lng = (loc.coordinate.longitude * 100).rounded() / 100
-        if let s = lastSent, Date().timeIntervalSince(s.at) < 90, s.lat == lat, s.lng == lng { return }
-        lastSent = (Date(), lat, lng)
+        let exLat = (loc.coordinate.latitude * 100_000).rounded() / 100_000, exLng = (loc.coordinate.longitude * 100_000).rounded() / 100_000
+        let keyLat = exact ? exLat : lat, keyLng = exact ? exLng : lng
+        if let s = lastSent, Date().timeIntervalSince(s.at) < 90, s.lat == keyLat, s.lng == keyLng { return }
+        lastSent = (Date(), keyLat, keyLng)
+        let sendExact = exact
         var task: UIBackgroundTaskIdentifier = .invalid
         task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
         Task {
@@ -662,6 +673,7 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
             do {
                 let token = try await self.token()
                 try await self.upload(lat: lat, lng: lng, token: token)
+                if sendExact { try await self.uploadExact(lat: exLat, lng: exLng, token: token) }
                 if self.alerts { try? await self.checkNearby(lat: lat, lng: lng, token: token) }
             } catch { IPodCrashLog.shared.log("location share: \(error.localizedDescription)") }
         }
@@ -722,6 +734,18 @@ final class IPodLocShare: NSObject, CLLocationManagerDelegate {
         ]
         let body = try JSONSerialization.data(withJSONObject: ["writes": [write]])
         _ = try await request("https://firestore.googleapis.com/v1/\(docBase):commit", body: body, contentType: "application/json", token: token)
+    }
+
+    /// Your exact spot, in locationsExact/{uid}: only the close friends listed there can read it.
+    private func uploadExact(lat: Double, lng: Double, token: String) async throws {
+        let write: [String: Any] = [
+            "update": ["name": "\(docBase)/locationsExact/\(uid)",
+                       "fields": ["uid": ["stringValue": uid], "lat": ["doubleValue": lat], "lng": ["doubleValue": lng]]],
+            "updateMask": ["fieldPaths": ["uid", "lat", "lng"]],
+            "updateTransforms": [["fieldPath": "at", "setToServerValue": "REQUEST_TIME"]],
+        ]
+        _ = try await request("https://firestore.googleapis.com/v1/\(docBase):commit",
+                              body: try JSONSerialization.data(withJSONObject: ["writes": [write]]), contentType: "application/json", token: token)
     }
 
     /// Friends who share with you and are within ~2 km in the last 30 min: one alert per friend every 3 hours.

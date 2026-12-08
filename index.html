@@ -2261,7 +2261,7 @@ function renderMap(v){
   v.sel=Math.max(0,Math.min(v.sel,it.length-1));
   const W=body.clientWidth||320,H=Math.max(120,(body.clientHeight||240)-46);
   const px=(lng,z)=>(lng+180)/360*256*2**z,py=(lat,z)=>{const r=lat*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*256*2**z};
-  let z=13;   // fit every pin, but never closer than the ~1 km sharing allows
+  let z=v.exact&&it.some(p=>p.sub&&p.sub.includes('exact'))?16:13;   // fit every pin; only zoom in close when someone shares an exact spot
   for(;z>2;z--){const xs=it.map(p=>px(p.lng,z)),ys=it.map(p=>py(p.lat,z));if(Math.max(...xs)-Math.min(...xs)<W*.8&&Math.max(...ys)-Math.min(...ys)<H*.75)break}
   const s=it[v.sel],cx=it.length>1?(Math.max(...it.map(p=>px(p.lng,z)))+Math.min(...it.map(p=>px(p.lng,z))))/2:px(s.lng,z),
     cy=it.length>1?(Math.max(...it.map(p=>py(p.lat,z)))+Math.min(...it.map(p=>py(p.lat,z))))/2:py(s.lat,z);

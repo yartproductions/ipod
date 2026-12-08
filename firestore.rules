@@ -323,6 +323,20 @@ service cloud.firestore {
       allow list: if signedIn() && request.auth.uid in resource.data.viewers;
       allow delete: if me(uid);
     }
+    // Exact spot: a separate document, readable only by the close friends listed in it. Off unless the owner turns it on.
+    match /locationsExact/{uid} {
+      function okExact(d) {
+        return d.keys().hasOnly(['uid', 'lat', 'lng', 'at', 'viewers']) && d.uid == uid
+          && (!('lat' in d) || (d.lat is number && d.lat >= -90 && d.lat <= 90))
+          && (!('lng' in d) || (d.lng is number && d.lng >= -180 && d.lng <= 180))
+          && (!('at' in d) || d.at is timestamp)
+          && (!('viewers' in d) || (d.viewers is list && d.viewers.size() <= 20));
+      }
+      allow create, update: if me(uid) && okExact(request.resource.data);
+      allow get: if me(uid) || (signedIn() && request.auth.uid in resource.data.viewers);
+      allow list: if signedIn() && request.auth.uid in resource.data.viewers;
+      allow delete: if me(uid);
+    }
     match /{document=**} { allow read, write: if false; }
   }
 }
