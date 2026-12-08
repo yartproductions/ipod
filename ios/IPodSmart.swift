@@ -6,6 +6,7 @@ import MapKit
 import UserNotifications
 import MediaPlayer
 import UIKit
+import CoreImage
 import MetricKit
 import Security
 import AVKit
@@ -192,58 +193,149 @@ enum IPodMotionArt {
         return d
     }
 
-    static func make(id: String, image: UIImage, square: Bool) -> MPMediaItemAnimatedArtwork {
+    /// Lock Screen art style, chosen in Settings: "pan" (the full-screen cover, default) or "vinyl"
+    /// (a big record turning in from the left edge over the cover).
+    static var style: String { UserDefaults.standard.string(forKey: "ipod.lockArt") ?? "pan" }
+
+    struct Look {
+        let style: String, title: String, artist: String
+        let blurred: CGImage?
+    }
+
+    static func make(id: String, image: UIImage, square: Bool, title: String = "", artist: String = "") -> MPMediaItemAnimatedArtwork {
         // the cover file's save time marks its version, so a new cover gets a new video
         let stamp = IPodMusicStore.shared.artURL(for: id)
             .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
             .map { Int($0.timeIntervalSince1970) } ?? 0
-        let key = "\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(Int(image.size.width))-\(stamp)"
+        let st = style
+        let key = "\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
         return MPMediaItemAnimatedArtwork(artworkID: key, previewImageRequestHandler: { _ in
-            frame(image, size: size, t: 0)
+            frame(image, look: look(image, st, title, artist), size: size, t: 0)
         }, videoAssetFileURLRequestHandler: { _ in
-            await video(key: key, image: image, size: size)
+            await video(key: key, image: image, look: look(image, st, title, artist), size: size)
         })
     }
 
-    /// One frame: the cover filling the whole frame (cropped, never letterboxed), drifting and breathing.
-    private static func frame(_ image: UIImage, size: CGSize, t: Double) -> UIImage {
+    private static func look(_ image: UIImage, _ style: String, _ title: String, _ artist: String) -> Look {
+        var blurred: CGImage?
+        if style == "vinyl", let ci = CIImage(image: image) {
+            let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: ci.clampedToExtent(), kCIInputRadiusKey: 5])
+            if let out = f?.outputImage?.cropped(to: ci.extent) { blurred = CIContext().createCGImage(out, from: ci.extent) }
+        }
+        return Look(style: style, title: title, artist: artist, blurred: blurred)
+    }
+
+    private static func frame(_ image: UIImage, look: Look, size: CGSize, t: Double) -> UIImage {
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
         return UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
-            draw(image, in: ctx.cgContext, size: size, t: t, flipped: false)
+            draw(image, look: look, in: ctx.cgContext, size: size, t: t, flipped: false)
         }
     }
 
-    private static func draw(_ image: UIImage, in cg: CGContext, size: CGSize, t: Double, flipped: Bool) {
+    /// Draws `img` filling `rect` (top-left coordinates), cropped to keep its shape.
+    private static func fill(_ img: CGImage, _ rect: CGRect, in cg: CGContext) {
+        let k = max(rect.width / CGFloat(img.width), rect.height / CGFloat(img.height))
+        let w = CGFloat(img.width) * k, h = CGFloat(img.height) * k
+        let r = CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h)
+        cg.saveGState()
+        cg.translateBy(x: 0, y: r.maxY + r.minY); cg.scaleBy(x: 1, y: -1)   // CGContext.draw is bottom-up
+        cg.draw(img, in: r)
+        cg.restoreGState()
+    }
+
+    private static func draw(_ image: UIImage, look: Look, in cg: CGContext, size: CGSize, t: Double, flipped: Bool) {
         guard let src = image.cgImage else { return }
+        cg.interpolationQuality = .high
+        if flipped { cg.translateBy(x: 0, y: size.height); cg.scaleBy(x: 1, y: -1) }   // from here on: top-left, y down
+        if look.style == "vinyl" { drawVinyl(src, look: look, in: cg, size: size, t: t); return }
         let wave = (1 - cos(2 * .pi * t)) / 2                       // 0 → 1 → 0 over the loop: seamless
-        let fill = max(size.width / CGFloat(src.width), size.height / CGFloat(src.height))
-        let k = fill * (1.04 + 0.10 * CGFloat(wave))
+        let fillK = max(size.width / CGFloat(src.width), size.height / CGFloat(src.height))
+        let k = fillK * (1.04 + 0.10 * CGFloat(wave))
         let w = CGFloat(src.width) * k, h = CGFloat(src.height) * k
         let slackX = max(0, w - size.width), slackY = max(0, h - size.height)
         let x = -slackX / 2 + slackX * 0.4 * CGFloat(sin(2 * .pi * t))
         let y = -slackY / 2 + slackY * 0.3 * CGFloat(wave - 0.5)
-        cg.interpolationQuality = .high
-        if flipped { cg.translateBy(x: 0, y: size.height); cg.scaleBy(x: 1, y: -1) }
-        // UIKit-space drawing: CGContext.draw puts the image upright in Core Graphics space
-        cg.saveGState()
-        cg.translateBy(x: 0, y: size.height); cg.scaleBy(x: 1, y: -1)
-        cg.draw(src, in: CGRect(x: x, y: size.height - y - h, width: w, height: h))
-        cg.restoreGState()
+        fill(src, CGRect(x: x, y: y, width: w, height: h), in: cg)
     }
 
-    private static func video(key: String, image: UIImage, size: CGSize) async -> URL? {
+    /// The turning record, as designed on the Lock Screen Art canvas: the cover fills the screen (only a touch
+    /// of blur, so the art stays clear, and a little dimming), and a record as wide as the screen turns in from the left edge, about half of it showing,
+    /// high behind the clock. Its label carries the song name and artist and turns with it; it casts a shadow.
+    private static func drawVinyl(_ src: CGImage, look: Look, in cg: CGContext, size: CGSize, t: Double) {
+        let W = size.width, H = size.height, square = abs(W - H) < 1
+        fill(look.blurred ?? src, CGRect(origin: .zero, size: size), in: cg)
+        let space = CGColorSpaceCreateDeviceRGB()
+        if let g = CGGradient(colorsSpace: space, colors: [UIColor(white: 0, alpha: 0.15).cgColor, UIColor(white: 0, alpha: 0.15).cgColor,
+                                                            UIColor(white: 0, alpha: 0.6).cgColor] as CFArray, locations: [0, 0.45, 1]) {
+            cg.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: H), options: [])
+        }
+        // On a tall iPhone, iOS shows only the middle of this 3:4 frame (about 554 of 900 px wide), so the record
+        // is placed against that visible area: the same spot as the mock on a 390 × 844 screen.
+        let visW: CGFloat = square ? W : W * 0.616, visX = (W - visW) / 2
+        let d = visW * 1.0, r = d / 2
+        let c = CGPoint(x: visX + visW * 0.2, y: square ? H * 0.5 : H * 0.434)   // far enough in that the label (and the song name on it) stays on screen
+        let disc = CGRect(x: c.x - r, y: c.y - r, width: d, height: d)
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 14, height: 26), blur: 60, color: UIColor(white: 0, alpha: 0.65).cgColor)
+        cg.setFillColor(UIColor(white: 0.047, alpha: 1).cgColor); cg.fillEllipse(in: disc)
+        cg.restoreGState()
+        // grooves
+        cg.setLineWidth(1.2)
+        var rr = r * 0.34
+        while rr < r * 0.985 {
+            cg.setStrokeColor(UIColor(white: 1, alpha: Int(rr / 5) % 9 == 0 ? 0.09 : 0.04).cgColor)
+            cg.strokeEllipse(in: CGRect(x: c.x - rr, y: c.y - rr, width: rr * 2, height: rr * 2)); rr += 5
+        }
+        // sheen that stays put while the record turns
+        cg.saveGState(); cg.addEllipse(in: disc); cg.clip()
+        if let g = CGGradient(colorsSpace: space, colors: [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: 0.12).cgColor,
+                                                            UIColor(white: 1, alpha: 0).cgColor] as CFArray, locations: [0.35, 0.5, 0.65]) {
+            cg.drawLinearGradient(g, start: CGPoint(x: disc.minX, y: disc.minY), end: CGPoint(x: disc.maxX, y: disc.maxY), options: [])
+        }
+        cg.restoreGState()
+        // the label, turning: the cover, darkened, with the song name and artist printed on it
+        // (6 turns per 12 s loop, so the video loops seamlessly)
+        let lr = r * 0.32, angle = 2 * Double.pi * 6 * t
+        cg.saveGState()
+        cg.translateBy(x: c.x, y: c.y); cg.rotate(by: CGFloat(angle)); cg.translateBy(x: -c.x, y: -c.y)
+        let label = CGRect(x: c.x - lr, y: c.y - lr, width: lr * 2, height: lr * 2)
+        cg.saveGState(); cg.addEllipse(in: label); cg.clip()
+        fill(src, label, in: cg)
+        cg.setFillColor(UIColor(white: 0, alpha: 0.35).cgColor); cg.fill(label)
+        cg.restoreGState()
+        if !look.title.isEmpty {
+            UIGraphicsPushContext(cg)
+            let para = NSMutableParagraphStyle(); para.alignment = .center; para.lineBreakMode = .byTruncatingTail
+            let shadow = NSShadow(); shadow.shadowColor = UIColor(white: 0, alpha: 0.6); shadow.shadowBlurRadius = 6
+            let tw = lr * 1.5, tx = c.x - tw / 2
+            let tFont = UIFont.systemFont(ofSize: max(16, lr * 0.20), weight: .bold)
+            let aFont = UIFont.systemFont(ofSize: max(12, lr * 0.14), weight: .medium)
+            (look.title as NSString).draw(in: CGRect(x: tx, y: c.y - lr * 0.62, width: tw, height: tFont.lineHeight + 2),
+                withAttributes: [.font: tFont, .foregroundColor: UIColor.white, .paragraphStyle: para, .shadow: shadow])
+            if !look.artist.isEmpty {
+                (look.artist as NSString).draw(in: CGRect(x: tx, y: c.y + lr * 0.36, width: tw, height: aFont.lineHeight + 2),
+                    withAttributes: [.font: aFont, .foregroundColor: UIColor(white: 1, alpha: 0.85), .paragraphStyle: para, .shadow: shadow])
+            }
+            UIGraphicsPopContext()
+        }
+        cg.restoreGState()
+        cg.setStrokeColor(UIColor(white: 0, alpha: 0.55).cgColor); cg.setLineWidth(3); cg.strokeEllipse(in: label)
+        cg.setFillColor(UIColor(white: 0.85, alpha: 1).cgColor); cg.fillEllipse(in: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16))
+    }
+
+    private static func video(key: String, image: UIImage, look: Look, size: CGSize) async -> URL? {
         let url = dir.appendingPathComponent(key + ".mp4")
         if FileManager.default.fileExists(atPath: url.path) { return url }
         return await withCheckedContinuation { done in
             queue.async {
                 if FileManager.default.fileExists(atPath: url.path) { done.resume(returning: url); return }
-                done.resume(returning: render(image, size: size, to: url) ? url : nil)
+                done.resume(returning: render(image, look: look, size: size, to: url) ? url : nil)
             }
         }
     }
 
-    private static func render(_ image: UIImage, size: CGSize, to url: URL) -> Bool {
+    private static func render(_ image: UIImage, look: Look, size: CGSize, to url: URL) -> Bool {
         let tmp = url.deletingPathExtension().appendingPathExtension("part.mp4")
         try? FileManager.default.removeItem(at: tmp)
         guard let writer = try? AVAssetWriter(outputURL: tmp, fileType: .mp4) else { return false }
@@ -271,7 +363,7 @@ enum IPodMotionArt {
                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
                 ctx.setFillColor(UIColor.black.cgColor); ctx.fill(CGRect(origin: .zero, size: size))
-                autoreleasepool { draw(image, in: ctx, size: size, t: Double(i) / Double(frames), flipped: true) }
+                autoreleasepool { draw(image, look: look, in: ctx, size: size, t: Double(i) / Double(frames), flipped: true) }
             }
             CVPixelBufferUnlockBaseAddress(buf, [])
             if !adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: fps)) { writer.cancelWriting(); return false }

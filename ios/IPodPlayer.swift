@@ -630,6 +630,9 @@ final class IPodPlayer: NSObject {
         return artwork
     }
 
+    /// The Lock Screen art style changed: redo the current song's.
+    func lockArtChanged() { updateNowPlaying() }
+
     /// The artwork for a song changed (the page found or saved a new cover).
     func artworkChanged(for id: String) {
         if art?.id == id { art = nil; artImage = nil }
@@ -656,10 +659,10 @@ final class IPodPlayer: NSObject {
         if #available(iOS 26.0, *), let img = artImage?.id == t.id ? artImage?.image : nil, img.size.width >= 500 {
             let keys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
             if keys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
-                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = IPodMotionArt.make(id: t.id, image: img, square: false)
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = IPodMotionArt.make(id: t.id, image: img, square: false, title: t.title, artist: t.artist)
             }
             if keys.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
-                info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = IPodMotionArt.make(id: t.id, image: img, square: true)
+                info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = IPodMotionArt.make(id: t.id, image: img, square: true, title: t.title, artist: t.artist)
             }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
