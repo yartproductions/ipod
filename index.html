@@ -6787,9 +6787,17 @@ window.ipodVideoBridge=Object.freeze({list,push,pop,replaceTop,top,msgView,loadi
       try{navigator.mediaSession.setPositionState?.()}catch{}}
   }
 });
-window.ipodFriendsBridge=Object.freeze({audio:{get paused(){return audio.paused},get currentTime(){return audio.currentTime},addEventListener:onActiveAudio},cur,list,go,push,replaceTop,top,msgView,loadingView,inputView,
+window.ipodFriendsBridge=Object.freeze({render,canSendFile:x=>!!x&&!isYT(x)&&(x.blob instanceof Blob||isStub(x.blob)),audio:{get paused(){return audio.paused},get currentTime(){return audio.currentTime},addEventListener:onActiveAudio},cur,list,go,push,replaceTop,top,msgView,loadingView,inputView,
   stats:friendsStats,findSong:(t,a)=>{const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();return songs.find(x=>!x.deleted&&n(x.title)===n(t)&&(!a||n(x.artist)===n(a)))||null},
-  playSong:x=>{playList([x],0);push(nowView())}});
+  playSong:x=>{playList([x],0);push(nowView())},
+  // Sending the song file itself to a friend: read a song's audio, and add a received one to the library.
+  songBlob:async x=>{const y=songs.find(s=>s.id===x?.id)||x;if(!y||isYT(y))return null;try{return await realBlob(y)}catch(e){return null}},
+  addReceived:async(blob,meta)=>{
+    const rec={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),blob,title:meta.title||'Untitled',artist:meta.artist||'Unknown Artist',
+      album:meta.album||'Unknown Album',track:parseInt(meta.track)||0,art:null,...(meta.artworkUrl&&/^https:/.test(meta.artworkUrl)?{artworkUrl:meta.artworkUrl}:{})};
+    await dbPut(rec);const h=hydrate(rec);songs.push(h);sortSongs();if(!rec.artworkUrl)artFresh.add(rec.id);
+    if(NATIVE_PLAYER)setTimeout(runNativeMove,3000);
+    return h}});
 // Restricted adapter for exact metadata matching against existing YouTube search and playback.
 window.ipodMacBridge=Object.freeze({top,cur,queue:()=>queue,qi:()=>qi,time:curTime,duration:()=>audio.duration,paused:()=>audio.paused,
   artFor,nowPlayingArt,lyrics:populateLyrics,push,pop,list,go,msgView,inputView,loadingView,replaceTop,render,toast:t=>setHdrTask(t,1,true)});
