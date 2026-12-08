@@ -210,7 +210,7 @@ enum IPodMotionArt {
             .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
             .map { Int($0.timeIntervalSince1970) } ?? 0
         let st = style
-        let key = "v3-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
+        let key = "v4-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
         // start making the video now, so it's ready (or nearly) when iOS asks; iOS gives up after about a minute
         var lk = look(image, st, title, artist); lk.id = id
@@ -218,7 +218,14 @@ enum IPodMotionArt {
         return MPMediaItemAnimatedArtwork(artworkID: key, previewImageRequestHandler: { _ in
             frame(image, look: lk, size: size, t: 0)
         }, videoAssetFileURLRequestHandler: { _ in
-            await video(key: key, image: image, look: lk, size: size)
+            // answer within iOS's ~60 s wait: the finished file, or nothing yet (iOS keeps the still and asks again later)
+            await withTaskGroup(of: URL?.self) { g in
+                g.addTask { await video(key: key, image: image, look: lk, size: size) }
+                g.addTask { try? await Task.sleep(nanoseconds: 45_000_000_000); return nil }
+                let first = await g.next() ?? nil
+                g.cancelAll()
+                return first
+            }
         })
     }
 
@@ -424,8 +431,9 @@ enum IPodMotionArt {
         return await withCheckedContinuation { done in
             queue.async {
                 if FileManager.default.fileExists(atPath: url.path) { done.resume(returning: url); return }
+                let started = Date()
                 let ok = render(image, look: look, size: size, to: url)
-                IPodCrashLog.shared.log("lock screen art (\(look.style)) \(ok ? "made" : "FAILED"): \(url.lastPathComponent)")
+                IPodCrashLog.shared.log("lock screen art (\(look.style)) \(ok ? "made" : "FAILED") in \(Int(Date().timeIntervalSince(started)))s: \(url.lastPathComponent)")
                 done.resume(returning: ok ? url : nil)
             }
         }
@@ -992,17 +1000,9 @@ enum IPodLiving {
         let key = "\(id)|\(src.width)x\(src.height)|\(src.hashValue)"
         lock.lock(); defer { lock.unlock() }
         if let c = cache, c.key == key { return c.layers }
-        // subject cut-out (people, objects, animals); nil when the cover has no clear subject
-        var subject: CGImage?
-        let req = VNGenerateForegroundInstanceMaskRequest()
-        let handler = VNImageRequestHandler(cgImage: src, options: [:])
-        if (try? handler.perform([req])) != nil, let obs = req.results?.first, !obs.allInstances.isEmpty,
-           let buf = try? obs.generateMaskedImage(ofInstances: obs.allInstances, from: handler, croppedToInstancesExtent: false) {
-            let ci = CIImage(cvPixelBuffer: buf)
-            subject = CIContext().createCGImage(ci, from: ci.extent)
-            // a subject that fills almost the whole cover gives no depth: skip it
-            if let s = subject, coverage(s) > 0.85 { subject = nil }
-        }
+        // subject cut-out: a person first (most covers), else any foreground object, else what draws the eye
+        let (subject, back, how) = separate(src)
+        IPodCrashLog.shared.log("living cover \(id.prefix(24)): subject = \(how)")
         // the song's feel
         var energy = 0.45, bpm = 100.0
         if let url = IPodMusicStore.shared.fileURL(for: id), let m = IPodMood.analyze(url) {
@@ -1012,9 +1012,68 @@ enum IPodLiving {
         }
         let beats = max(4, Int((bpm * loopSeconds / 60).rounded()))   // whole beats per loop: the pulse loops cleanly
         let (lum, tint) = palette(src)
-        let l = Layers(back: src, subject: subject, energy: energy, beats: beats, dark: lum < 0.28, tint: tint, tone: IPodMotionArt.deepTone(src))
+        let l = Layers(back: back, subject: subject, energy: energy, beats: beats, dark: lum < 0.28, tint: tint, tone: IPodMotionArt.deepTone(src))
         if !Thread.isMainThread { cache = (key, l) }   // the song isn't measured on the main thread: don't keep that guess
         return l
+    }
+
+    /// Splits the cover into a subject (with soft edges) and a background where the subject is replaced by a
+    /// heavy blur of itself, so when the two layers move apart there's no sharp double, just depth.
+    static func separate(_ src: CGImage) -> (CGImage?, CGImage, String) {
+        let ci = CIImage(cgImage: src), ctx = CIContext()
+        let handler = VNImageRequestHandler(cgImage: src, options: [:])
+        var mask: CIImage?, how = "none"
+        // 1. people
+        let person = VNGeneratePersonSegmentationRequest(); person.qualityLevel = .accurate
+        if (try? handler.perform([person])) != nil, let pb = person.results?.first?.pixelBuffer {
+            let m = CIImage(cvPixelBuffer: pb)
+            if let c = maskCoverage(m, ctx), c > 0.03, c < 0.85 { mask = m; how = "person" }
+        }
+        // 2. any foreground object
+        if mask == nil {
+            let fg = VNGenerateForegroundInstanceMaskRequest()
+            if (try? handler.perform([fg])) != nil, let obs = fg.results?.first, !obs.allInstances.isEmpty,
+               let pb = try? obs.generateScaledMaskForImage(forInstances: obs.allInstances, from: handler) {
+                let m = CIImage(cvPixelBuffer: pb)
+                if let c = maskCoverage(m, ctx), c > 0.03, c < 0.85 { mask = m; how = "object" }
+            }
+        }
+        // 3. what draws the eye (works on graphic and text covers too)
+        if mask == nil {
+            let sal = VNGenerateObjectnessBasedSaliencyImageRequest()
+            if (try? handler.perform([sal])) != nil, let pb = sal.results?.first?.pixelBuffer {
+                let m = CIImage(cvPixelBuffer: pb).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 2.2])
+                if let c = maskCoverage(m, ctx), c > 0.04, c < 0.8 { mask = m; how = "salient area" }
+            }
+        }
+        guard let rawMask = mask else { return (nil, src, how) }
+        // fit the mask to the cover, soften its edge slightly
+        let sx = ci.extent.width / rawMask.extent.width, sy = ci.extent.height / rawMask.extent.height
+        let fitted = rawMask.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 2]).cropped(to: ci.extent)
+        let clear = CIImage(color: .clear).cropped(to: ci.extent)
+        let subjectCI = ci.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: clear, kCIInputMaskImageKey: fitted])
+        // background: where the subject was (mask grown a little), a strong blur of the cover
+        let grown = rawMask.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 18])
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 14]).cropped(to: ci.extent)
+        let blurred = ci.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 36]).cropped(to: ci.extent)
+        let backCI = blurred.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: ci, kCIInputMaskImageKey: grown])
+        guard let subj = ctx.createCGImage(subjectCI, from: ci.extent), let back = ctx.createCGImage(backCI, from: ci.extent) else { return (nil, src, "failed") }
+        return (subj, back, how)
+    }
+
+    /// Share of the mask that is "on" (0...1), from a small copy.
+    private static func maskCoverage(_ m: CIImage, _ ctx: CIContext) -> Double? {
+        let small = m.transformed(by: CGAffineTransform(scaleX: 32 / max(m.extent.width, 1), y: 32 / max(m.extent.height, 1)))
+        guard let cg = ctx.createCGImage(small, from: CGRect(x: 0, y: 0, width: 32, height: 32)) else { return nil }
+        let w = 32, h = 32
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let d = c.data else { return nil }
+        c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let p = d.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        var n = 0; for i in 0..<(w * h) where p[i * 4] > 127 { n += 1 }
+        return Double(n) / Double(w * h)
     }
 
     private static func coverage(_ img: CGImage) -> Double {
@@ -1069,7 +1128,7 @@ enum IPodLiving {
         let breathe = (1 - cos(tau * t)) / 2   // one slow breath per loop
 
         // 1. background: drifts and breathes (more drift on calm songs, a kick on the beat)
-        let amp = CGFloat(0.020 + 0.015 * calm)
+        let amp = CGFloat(0.028 + 0.017 * calm)
         let bgScale = CGFloat(1.10 + 0.03 * breathe + 0.02 * beat)
         let bgRect = CGRect(x: 0, y: 0, width: W, height: H).applying(
             CGAffineTransform(translationX: -W * (bgScale - 1) / 2 + W * amp * CGFloat(s1), y: -H * (bgScale - 1) / 2 + H * amp * 0.6 * CGFloat(c1)))
@@ -1077,8 +1136,8 @@ enum IPodLiving {
 
         // 2. subject: floats forward, moving against the background for depth, with a soft shadow behind it
         if let subj = L.subject {
-            let fgScale = CGFloat(1.12 + 0.025 * breathe + 0.035 * beat)
-            let off = CGPoint(x: -W * amp * 0.7 * CGFloat(s1), y: -H * amp * 0.45 * CGFloat(c1))
+            let fgScale = CGFloat(1.13 + 0.04 * breathe + 0.04 * beat)   // the subject breathes more than the background: it reads as closer
+            let off = CGPoint(x: -W * amp * 0.9 * CGFloat(s1), y: -H * amp * 0.5 * CGFloat(c1))
             let r = CGRect(x: -W * (fgScale - 1) / 2 + off.x, y: -H * (fgScale - 1) / 2 + off.y, width: W * fgScale, height: H * fgScale)
             cg.saveGState()
             cg.setShadow(offset: CGSize(width: 0, height: 14), blur: 40, color: UIColor(white: 0, alpha: 0.55).cgColor)
