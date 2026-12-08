@@ -203,6 +203,8 @@ enum IPodMotionArt {
         private var done = false; private let l = NSLock()
         func claim() -> Bool { l.lock(); defer { l.unlock() }; if done { return false }; done = true; return true }
     }
+    /// One shared Core Image context (each new one costs a lot of memory).
+    static let ciContext = CIContext(options: [.cacheIntermediates: false])
     private static var made: [String: MPMediaItemAnimatedArtwork] = [:]
     private static let madeLock = NSLock()
 
@@ -251,7 +253,7 @@ enum IPodMotionArt {
         var blurred: CGImage?
         if style == "vinyl", let ci = CIImage(image: image) {
             let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: ci.clampedToExtent(), kCIInputRadiusKey: 2])
-            if let out = f?.outputImage?.cropped(to: ci.extent) { blurred = CIContext().createCGImage(out, from: ci.extent) }
+            if let out = f?.outputImage?.cropped(to: ci.extent) { blurred = ciContext.createCGImage(out, from: ci.extent) }
         }
         return Look(style: style, title: title, artist: artist, blurred: blurred)
     }
@@ -495,6 +497,8 @@ enum IPodMotionArt {
             }
             CVPixelBufferUnlockBaseAddress(buf, [])
             if !adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: fps)) { writer.cancelWriting(); return false }
+            // breathe between frames: with the phone locked iOS closes apps that keep the CPU busy for too long
+            usleep(25_000)
         }
         input.markAsFinished()
         let sem = DispatchSemaphore(value: 0)
@@ -1064,11 +1068,11 @@ enum IPodLiving {
     /// Splits the cover into a subject (with soft edges) and a background where the subject is replaced by a
     /// heavy blur of itself, so when the two layers move apart there's no sharp double, just depth.
     static func separate(_ src: CGImage) -> (CGImage?, CGImage, String) {
-        let ci = CIImage(cgImage: src), ctx = CIContext()
+        let ci = CIImage(cgImage: src), ctx = IPodMotionArt.ciContext
         let handler = VNImageRequestHandler(cgImage: src, options: [:])
         var mask: CIImage?, how = "none"
         // 1. people
-        let person = VNGeneratePersonSegmentationRequest(); person.qualityLevel = .accurate
+        let person = VNGeneratePersonSegmentationRequest(); person.qualityLevel = .balanced   // accurate uses much more memory
         if (try? handler.perform([person])) != nil, let pb = person.results?.first?.pixelBuffer {
             let m = CIImage(cvPixelBuffer: pb)
             if let c = maskCoverage(m, ctx), c > 0.03, c < 0.85 { mask = m; how = "person" }
