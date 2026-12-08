@@ -192,7 +192,7 @@ struct IPodWebView: UIViewRepresentable {
                     if let k = b["set"] as? String { IPodSecrets.set(IPodTorBox.keyName, k.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     reply(IPodTorBox.hasKey, nil)
                 case "lockArt":
-                    if let st = b["style"] as? String, ["vinyl", "pan"].contains(st) {
+                    if let st = b["style"] as? String, ["vinyl", "pan", "living"].contains(st) {
                         UserDefaults.standard.set(st, forKey: "ipod.lockArt"); IPodPlayer.shared.lockArtChanged()
                     }
                     reply(UserDefaults.standard.string(forKey: "ipod.lockArt") ?? "pan", nil)
