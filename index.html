@@ -2555,8 +2555,7 @@ function settingsMenu(){
     }},
     {label:'Equalizer',icon:'music',val:eqName(),chev:1,action:()=>push(eqMenu())},
     {label:'App Icon',icon:'apps',val:appIconName,chev:1,action:()=>appIconMenu()},
-    ...(nstoreH()?[{label:'Lock Screen Art',val:lockArtName,action:async()=>{const next={Cover:'vinyl',Vinyl:'living',Living:'pan'}[lockArtName]||'pan';
-      try{const r=await nstore('lockArt',{style:next});lockArtName={pan:'Cover',vinyl:'Vinyl',living:'Living'}[r]||'Cover'}catch(e){}render()}}]:[]),
+    ...(nstoreH()?[{label:'Lock Screen Art',val:lockArtName,chev:1,action:()=>push(lockArtMenu())}]:[]),
     {label:'Moments',val:settings.moments==='Off'?'Off':'On',action:()=>{settings.moments=settings.moments==='Off'?'On':'Off';saveSettings();render()}},
     ...(appExpiry?[{label:'App Expires',val:expiryLabel(),action:go(()=>msgView('App Expires',expiryText()))}]:[]),
     {label:'Autoplay',val:settings.autoplay==='Off'?'Off':'On',action:()=>{settings.autoplay=settings.autoplay==='Off'?'On':'Off';saveSettings();autoplayMore();render()}},
@@ -3264,7 +3263,28 @@ function djMenu(){return list('DJ Mode',()=>{const src=djSources();return [
 const APP_ICONS=[['Classic','Classic'],['Sunset','Sunset'],['Mint','Mint'],['Midnight','Midnight'],['Graphite','Graphite'],['Silver','Silver'],['Red','Red'],['Gold','Gold'],
   ['ClassiciPod','Classic iPod'],['BlackiPod','Black iPod'],['SpecialEdition','Special Edition'],['NanoBlue','Nano Blue'],['NanoPink','Nano Pink'],['NanoGreen','Nano Green'],
   ['Vinyl','Vinyl'],['VinylNeon','Vinyl Neon'],['Pixel','Pixel'],['PixelNight','Pixel Night']];
-var appIconName='Classic',lockArtName='Cover';
+var appIconName='Classic',lockArtName='Cover',livingPrefs={};
+/* Settings › Lock Screen Art: the style, and how Living covers move */
+function lockArtMenu(){
+  const pick=st=>async()=>{try{const r=await nstore('lockArt',{style:st});lockArtName={pan:'Cover',vinyl:'Vinyl',living:'Living'}[r]||'Cover'}catch(e){}render()};
+  const setL=async(k,v)=>{try{livingPrefs=await nstore('livingPrefs',{set:{[k]:v}})||livingPrefs}catch(e){}render()};
+  const on=k=>livingPrefs[k]!==false;
+  const motion=livingPrefs.motion||1,motionName=motion<0.8?'Subtle':motion>1.4?'Strong':'Normal';
+  nstore('livingPrefs',{}).then(d=>{if(d&&JSON.stringify(d)!==JSON.stringify(livingPrefs)){livingPrefs=d;render()}}).catch(()=>{});
+  return list('Lock Screen Art',()=>{const m=livingPrefs.motion||1,mn=m<0.8?'Subtle':m>1.4?'Strong':'Normal';return [
+    {label:'Cover',val:lockArtName==='Cover'?'✓':'',action:pick('pan')},
+    {label:'Vinyl',val:lockArtName==='Vinyl'?'✓':'',action:pick('vinyl')},
+    {label:'Living',val:lockArtName==='Living'?'✓':'',action:pick('living')},
+    ...(lockArtName==='Living'?[
+      {label:'Motion',val:mn,action:()=>setL('motion',mn==='Subtle'?1:mn==='Normal'?1.8:0.5)},
+      {label:'3D Depth',val:on('depth')?'On':'Off',action:()=>setL('depth',!on('depth'))},
+      {label:'Beat Pulse',val:on('beat')?'On':'Off',action:()=>setL('beat',!on('beat'))},
+      {label:'Light & Glint',val:on('light')?'On':'Off',action:()=>setL('light',!on('light'))},
+      {label:'Stars & Dust',val:on('particles')?'On':'Off',action:()=>setL('particles',!on('particles'))},
+      {label:'About Living',action:go(msgView('Living Covers','The cover moves on its own: the subject floats forward in 3D, it pulses to energetic songs and breathes slowly on calm ones, with light, stars or dust picked from the cover. Changes apply from the next song (or right away for the one playing), after a few seconds.'))},
+    ]:[]),
+  ]});
+}
 setTimeout(async()=>{if(!nstoreH())return;try{lockArtName={pan:'Cover',vinyl:'Vinyl',living:'Living'}[await nstore('lockArt',{})]||'Cover'}catch(e){}},2600);
 setTimeout(async()=>{if(!nstoreH())return;try{const n=await nstore('iconGet',{});const m=APP_ICONS.find(x=>x[0]===n);if(m)appIconName=m[1]}catch(e){}},2500);
 function appIconMenu(){
