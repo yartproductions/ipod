@@ -198,6 +198,14 @@ enum IPodMotionArt {
     /// turning in from the left edge over the cover) or "living" (the cover itself brought to life).
     static var style: String { UserDefaults.standard.string(forKey: "ipod.lockArt") ?? "pan" }
 
+    /// Lets exactly one of two racers resume a continuation.
+    private final class Once: @unchecked Sendable {
+        private var done = false; private let l = NSLock()
+        func claim() -> Bool { l.lock(); defer { l.unlock() }; if done { return false }; done = true; return true }
+    }
+    private static var made: [String: MPMediaItemAnimatedArtwork] = [:]
+    private static let madeLock = NSLock()
+
     struct Look {
         let style: String, title: String, artist: String
         let blurred: CGImage?
@@ -212,21 +220,30 @@ enum IPodMotionArt {
         let st = style
         let key = "v6-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
+        // the same song keeps the very same artwork object: Now Playing is refreshed on every play, pause and seek,
+        // and handing iOS a new object each time can make it start over and never get to the video
+        madeLock.lock(); defer { madeLock.unlock() }
+        if let same = made[key] { return same }
         // start making the video now, so it's ready (or nearly) when iOS asks; iOS gives up after about a minute
         var lk = look(image, st, title, artist); lk.id = id
         Task.detached(priority: .utility) { _ = await video(key: key, image: image, look: lk, size: size) }
-        return MPMediaItemAnimatedArtwork(artworkID: key, previewImageRequestHandler: { _ in
+        let art = MPMediaItemAnimatedArtwork(artworkID: key, previewImageRequestHandler: { _ in
             frame(image, look: lk, size: size, t: 0)
         }, videoAssetFileURLRequestHandler: { _ in
             // answer within iOS's ~60 s wait: the finished file, or nothing yet (iOS keeps the still and asks again later)
-            await withTaskGroup(of: URL?.self) { g in
-                g.addTask { await video(key: key, image: image, look: lk, size: size) }
-                g.addTask { try? await Task.sleep(nanoseconds: 45_000_000_000); return nil }
-                let first = await g.next() ?? nil
-                g.cancelAll()
-                return first
+            IPodCrashLog.shared.log("iOS asked for the lock screen video: \(key)")
+            // (a task group would wait for the slow child even after the timer wins, so race by hand)
+            let url: URL? = await withCheckedContinuation { done in
+                let once = Once()
+                Task.detached { let u = await video(key: key, image: image, look: lk, size: size); if once.claim() { done.resume(returning: u) } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 40) { if once.claim() { done.resume(returning: nil) } }
             }
+            IPodCrashLog.shared.log("gave iOS the lock screen video: \(url == nil ? "not ready" : "ready")")
+            return url
         })
+        made[key] = art
+        if made.count > 6 { made.removeAll(); made[key] = art }
+        return art
     }
 
     private static func look(_ image: UIImage, _ style: String, _ title: String, _ artist: String) -> Look {
