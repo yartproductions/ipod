@@ -185,6 +185,10 @@ struct IPodWebView: UIViewRepresentable {
                     let headers = (b["headers"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
                     IPodVideo.shared.play(url: url, headers: headers, title: b["title"] as? String ?? "", start: (b["start"] as? NSNumber)?.doubleValue ?? 0,
                                           from: top) { result in reply(result, nil) }
+                case "torbox": IPodTorBox.call(b, reply)
+                case "torboxKey":
+                    if let k = b["set"] as? String { IPodSecrets.set(IPodTorBox.keyName, k.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                    reply(IPodTorBox.hasKey, nil)
                 case "iconGet":
                     reply((UIApplication.shared.alternateIconName ?? "AppIcon-Classic").replacingOccurrences(of: "AppIcon-", with: ""), nil)
                 case "log":

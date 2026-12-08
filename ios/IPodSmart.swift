@@ -518,3 +518,45 @@ final class IPodVideo: NSObject, AVPlayerViewControllerDelegate {
         let cb = done; done = nil; cb?(r)
     }
 }
+
+
+// MARK: - TorBox (debrid) calls for Stremio, made by the app so the API key never reaches the page
+
+/// Only talks to api.torbox.app. The key lives in the Keychain; the app adds it to each request.
+enum IPodTorBox {
+    static let keyName = "torbox.key"
+    static var hasKey: Bool { !(IPodSecrets.get(keyName) ?? "").isEmpty }
+
+    static func call(_ b: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        guard let key = IPodSecrets.get(keyName), !key.isEmpty else { reply(nil, "NO_KEY"); return }
+        let path = b["path"] as? String ?? ""
+        guard path.hasPrefix("/v1/api/"), !path.contains(".."), var comps = URLComponents(string: "https://api.torbox.app" + path) else {
+            reply(nil, "bad path"); return
+        }
+        var items = (b["query"] as? [String: Any] ?? [:]).map { URLQueryItem(name: $0.key, value: "\($0.value)") }
+        if b["withToken"] as? Bool == true { items.append(URLQueryItem(name: "token", value: key)) }
+        comps.queryItems = items.isEmpty ? nil : items
+        guard let url = comps.url else { reply(nil, "bad url"); return }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = (b["method"] as? String) == "POST" ? "POST" : "GET"
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if let form = b["form"] as? [String: Any] {
+            let boundary = "ipod-\(UUID().uuidString)"
+            var body = Data()
+            for (k, v) in form {
+                body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n".utf8))
+            }
+            body.append(Data("--\(boundary)--\r\n".utf8))
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+        }
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+            DispatchQueue.main.async {
+                if let err { reply(nil, err.localizedDescription); return }
+                reply(["status": status, "body": json ?? NSNull()], nil)
+            }
+        }.resume()
+    }
+}

@@ -6794,7 +6794,7 @@ stack=[mainMenu()];render();wake();initUpdates();
 dbAll().then(async rs=>{if(rs.length){songs=rs.map(hydrate);sortSongs();render()}if(NATIVE_PLAYER)await nativeInventory();try{restorePlayback()}catch(e){console.warn(e)}if(NATIVE_PLAYER)setTimeout(runNativeMove,4000)});
 // Explicitly hand the optional Friends module only the player functions it needs.
 onActiveAudio('play',()=>{if(window.ipodVideos?.playing)audio.pause()});
-window.ipodVideoBridge=Object.freeze({list,push,pop,replaceTop,top,msgView,loadingView,inputView,
+window.ipodVideoBridge=Object.freeze({render,list,push,pop,replaceTop,top,msgView,loadingView,inputView,
   pauseMusic:()=>{cancelCrossfade();for(const deck of [mainDeck,spareDeck,backgroundDeck])deck.pause();},
   restoreMusicControls:()=>{
     if(cur()){setSession();syncMediaPlaybackState();return}
