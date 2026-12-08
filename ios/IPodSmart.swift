@@ -4,6 +4,8 @@ import Accelerate
 import CoreLocation
 import MapKit
 import UserNotifications
+import MediaPlayer
+import UIKit
 
 // MARK: - Expiry reminder
 
@@ -169,4 +171,122 @@ final class IPodPlace: NSObject, CLLocationManagerDelegate {
     }
     func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) { if let x = l.last { flush(.success(x)) } }
     func locationManager(_ m: CLLocationManager, didFailWithError e: Error) { flush(.failure(e)) }
+}
+
+// MARK: - Motion art for the iOS 26 full-screen Lock Screen
+
+
+/// Turns a song's cover into a short looping video (a slow pan and zoom) for the Lock Screen. iOS 26 only shows
+/// full-bleed, edge-to-edge art when the app provides animated artwork; a still cover stays in a square box.
+@available(iOS 26.0, *)
+enum IPodMotionArt {
+    private static let fps: Int32 = 24, seconds = 12
+    private static let queue = DispatchQueue(label: "ipod.motionart", qos: .utility)
+
+    private static var dir: URL {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("MotionArt")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    static func make(id: String, image: UIImage, square: Bool) -> MPMediaItemAnimatedArtwork {
+        // the cover file's save time marks its version, so a new cover gets a new video
+        let stamp = IPodMusicStore.shared.artURL(for: id)
+            .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+            .map { Int($0.timeIntervalSince1970) } ?? 0
+        let key = "\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(Int(image.size.width))-\(stamp)"
+        let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
+        return MPMediaItemAnimatedArtwork(artworkID: key, previewImageRequestHandler: { _ in
+            frame(image, size: size, t: 0)
+        }, videoAssetFileURLRequestHandler: { _ in
+            await video(key: key, image: image, size: size)
+        })
+    }
+
+    /// One frame: the cover filling the whole frame (cropped, never letterboxed), drifting and breathing.
+    private static func frame(_ image: UIImage, size: CGSize, t: Double) -> UIImage {
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            draw(image, in: ctx.cgContext, size: size, t: t, flipped: false)
+        }
+    }
+
+    private static func draw(_ image: UIImage, in cg: CGContext, size: CGSize, t: Double, flipped: Bool) {
+        guard let src = image.cgImage else { return }
+        let wave = (1 - cos(2 * .pi * t)) / 2                       // 0 → 1 → 0 over the loop: seamless
+        let fill = max(size.width / CGFloat(src.width), size.height / CGFloat(src.height))
+        let k = fill * (1.04 + 0.10 * CGFloat(wave))
+        let w = CGFloat(src.width) * k, h = CGFloat(src.height) * k
+        let slackX = max(0, w - size.width), slackY = max(0, h - size.height)
+        let x = -slackX / 2 + slackX * 0.4 * CGFloat(sin(2 * .pi * t))
+        let y = -slackY / 2 + slackY * 0.3 * CGFloat(wave - 0.5)
+        cg.interpolationQuality = .high
+        if flipped { cg.translateBy(x: 0, y: size.height); cg.scaleBy(x: 1, y: -1) }
+        // UIKit-space drawing: CGContext.draw puts the image upright in Core Graphics space
+        cg.saveGState()
+        cg.translateBy(x: 0, y: size.height); cg.scaleBy(x: 1, y: -1)
+        cg.draw(src, in: CGRect(x: x, y: size.height - y - h, width: w, height: h))
+        cg.restoreGState()
+    }
+
+    private static func video(key: String, image: UIImage, size: CGSize) async -> URL? {
+        let url = dir.appendingPathComponent(key + ".mp4")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        return await withCheckedContinuation { done in
+            queue.async {
+                if FileManager.default.fileExists(atPath: url.path) { done.resume(returning: url); return }
+                done.resume(returning: render(image, size: size, to: url) ? url : nil)
+            }
+        }
+    }
+
+    private static func render(_ image: UIImage, size: CGSize, to url: URL) -> Bool {
+        let tmp = url.deletingPathExtension().appendingPathExtension("part.mp4")
+        try? FileManager.default.removeItem(at: tmp)
+        guard let writer = try? AVAssetWriter(outputURL: tmp, fileType: .mp4) else { return false }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 4_000_000]])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height)])
+        guard writer.canAdd(input) else { return false }
+        writer.add(input)
+        guard writer.startWriting() else { return false }
+        writer.startSession(atSourceTime: .zero)
+        let frames = Int(fps) * seconds
+        for i in 0..<frames {
+            while !input.isReadyForMoreMediaData { usleep(2000) }
+            guard let pool = adaptor.pixelBufferPool else { writer.cancelWriting(); return false }
+            var pb: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+            guard let buf = pb else { writer.cancelWriting(); return false }
+            CVPixelBufferLockBaseAddress(buf, [])
+            if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(buf), width: Int(size.width), height: Int(size.height),
+                                   bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buf),
+                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+                ctx.setFillColor(UIColor.black.cgColor); ctx.fill(CGRect(origin: .zero, size: size))
+                autoreleasepool { draw(image, in: ctx, size: size, t: Double(i) / Double(frames), flipped: true) }
+            }
+            CVPixelBufferUnlockBaseAddress(buf, [])
+            if !adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: fps)) { writer.cancelWriting(); return false }
+        }
+        input.markAsFinished()
+        let sem = DispatchSemaphore(value: 0)
+        writer.finishWriting { sem.signal() }
+        sem.wait()
+        guard writer.status == .completed else { try? FileManager.default.removeItem(at: tmp); return false }
+        try? FileManager.default.removeItem(at: url)
+        do { try FileManager.default.moveItem(at: tmp, to: url) } catch { return false }
+        // keep the cache small: the newest 30 videos
+        if let all = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            let old = all.sorted { (a, b) in
+                ((try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) >
+                ((try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }.dropFirst(30)
+            old.forEach { try? FileManager.default.removeItem(at: $0) }
+        }
+        return true
+    }
 }

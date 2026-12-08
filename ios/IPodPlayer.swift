@@ -615,19 +615,19 @@ final class IPodPlayer: NSObject {
         c.changePlaybackRateCommand.isEnabled = false
     }
 
+    private var artImage: (id: String, image: UIImage?)?
     private func artwork(for id: String) -> MPMediaItemArtwork? {
         if let a = art, a.id == id { return a.artwork }
         var artwork: MPMediaItemArtwork?
-        if let url = IPodMusicStore.shared.artURL(for: id), let image = UIImage(contentsOfFile: url.path) {
-            artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-        }
-        art = (id, artwork)
+        let image = IPodMusicStore.shared.artURL(for: id).flatMap { UIImage(contentsOfFile: $0.path) }
+        if let image { artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image } }
+        art = (id, artwork); artImage = (id, image)
         return artwork
     }
 
     /// The artwork for a song changed (the page found or saved a new cover).
     func artworkChanged(for id: String) {
-        if art?.id == id { art = nil }
+        if art?.id == id { art = nil; artImage = nil }
         if currentTrack?.id == id { updateNowPlaying() }
     }
 
@@ -646,6 +646,17 @@ final class IPodPlayer: NSObject {
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
         if let a = artwork(for: t.id) { info[MPMediaItemPropertyArtwork] = a }
+        // iOS 26: full-bleed Lock Screen art comes from animated artwork, so give it a slow, looping
+        // pan across the cover (made once per cover, on the iPhone, from the cover itself).
+        if #available(iOS 26.0, *), let img = artImage?.id == t.id ? artImage?.image : nil, img.size.width >= 500 {
+            let keys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+            if keys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = IPodMotionArt.make(id: t.id, image: img, square: false)
+            }
+            if keys.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
+                info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = IPodMotionArt.make(id: t.id, image: img, square: true)
+            }
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
