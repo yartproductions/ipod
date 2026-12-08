@@ -10,6 +10,57 @@ const nat=window.webkit?.messageHandlers?.ipodStore;
 const ncall=(op,o)=>nat.postMessage(Object.assign({op},o||{}));
 const KEY='stremio.authKey';
 function keep(k){if(nat)ncall('secretSet',{key:KEY,value:k||''}).catch(()=>{})}
+// ---- TorBox: turns torrent results into streams that play here. The app holds the key and makes the calls.
+let torbox=false;
+if(nat)setTimeout(()=>ncall('torboxKey',{}).then(v=>{torbox=!!v}).catch(()=>{}),1500);
+async function tb(path,opts={}){
+ const r=await ncall('torbox',{path,...opts});
+ const body=r&&r.body||{};
+ if(r&&r.status===401||body.error==='NO_AUTH'||body.error==='BAD_TOKEN')throw Error('TorBox didn’t accept the API key. Re-enter it in Stremio Settings › TorBox.');
+ if(!body.success)throw Error('TorBox: '+clean(body.detail||body.error||('HTTP '+(r&&r.status)),200));
+ return body.data;
+}
+function torboxSetup(){
+ push(inputView('TorBox API Key','Paste it from torbox.app › Settings › API',async key=>{
+  const v=loadingView('Checking TorBox');replaceTop(v);
+  try{await ncall('torboxKey',{set:key.trim()});await tb('/v1/api/user/me');torbox=true;if(top()===v)replaceTop(msgView('TorBox Connected','Torrent results now play through TorBox. Cached ones (⚡) start right away; others download on TorBox first.'))}
+  catch(e){await ncall('torboxKey',{set:''}).catch(()=>{});torbox=false;if(top()===v)replaceTop(msgView('TorBox',clean(e.message)))}
+ }));
+}
+const VIDEO_EXT=/\.(mp4|m4v|mov|mkv|webm|avi|ts|m2ts)$/i;
+function pickFile(files,stream,item){
+ const vids=(files||[]).filter(f=>VIDEO_EXT.test(f.short_name||f.name||''));if(!vids.length)return null;
+ const want=String(stream.behaviorHints?.filename||'').toLowerCase();
+ if(want){const f=vids.find(f=>String(f.short_name||f.name).toLowerCase().endsWith(want));if(f)return f}
+ const m=/S(\d+) E(\d+)$/.exec(item.name||'');
+ if(m){const se=new RegExp('s0?'+m[1]+'[ ._-]?e0?'+m[2]+'(?!\\d)','i');const f=vids.find(f=>se.test(f.short_name||f.name));if(f)return f}
+ return vids.sort((a,b)=>(b.size||0)-(a.size||0))[0];
+}
+async function torboxResolve(stream,item,v){
+ const hash=String(stream.infoHash).toLowerCase();
+ let id=null;
+ try{const d=await tb('/v1/api/torrents/createtorrent',{method:'POST',form:{magnet:'magnet:?xt=urn:btih:'+hash,seed:'3',allow_zip:'false'}});id=d&&(d.torrent_id||d.id)}
+ catch(e){const list=await tb('/v1/api/torrents/mylist',{query:{bypass_cache:'true'}});const f=(Array.isArray(list)?list:[]).find(t=>String(t.hash).toLowerCase()===hash);if(!f)throw e;id=f.id}
+ for(let i=0;i<8;i++){
+  const t=await tb('/v1/api/torrents/mylist',{query:{id:String(id),bypass_cache:'true'}});
+  if(t&&t.download_finished&&Array.isArray(t.files)&&t.files.length){
+   const f=pickFile(t.files,stream,item);if(!f)throw Error('TorBox has this torrent but found no video file in it.');
+   const url=await tb('/v1/api/torrents/requestdl',{withToken:true,query:{torrent_id:String(id),file_id:String(f.id),redirect:'false'}});
+   if(typeof url!=='string'||!/^https:/.test(url))throw Error('TorBox didn’t return a link.');
+   return url;
+  }
+  if(t&&!t.download_finished&&i>=2){const pct=Math.round(100*(t.progress||0));
+   throw Object.assign(Error('TorBox is downloading this one ('+pct+'%'+(t.eta?', about '+Math.ceil(t.eta/60)+' min left':'')+'). Try again when it’s done, or pick a ⚡ cached source.'),{waiting:true})}
+  if(top()===v){v.title='Getting it from TorBox…';b.render?.()}
+  await new Promise(r=>setTimeout(r,1500));
+ }
+ throw Error('TorBox is still preparing this one. Try again in a minute.');
+}
+function playTorrent(stream,item){
+ const v=loadingView('Getting it from TorBox…');push(v);
+ torboxResolve(stream,item,v).then(url=>{if(top()===v)b.pop();play({url,behaviorHints:{}},item)})
+  .catch(e=>{if(top()===v)replaceTop(list('TorBox',[{label:clean(e.message,300)},...(e.waiting?[{label:'Check Again',action:()=>{b.pop();playTorrent(stream,item)}}]:[])]))});
+}
 const clean=(x,max=160)=>typeof x==='string'?x.slice(0,max):'';
 function httpsURL(value){
  try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443')return null;
@@ -80,6 +131,9 @@ function settingsView(){return list('Stremio',()=>[
   {label:'Refresh Add-ons',action:()=>loading('Refreshing Add-ons',async()=>{const epoch=generation,collection=await rpc('addonCollectionGet',{update:true,addFromURL:[]});if(epoch===generation)addons=normalizeAddons(collection.addons);return settingsView()})},
   {label:'Disconnect',action:disconnect},
  ]:[]),
+ ...(nat?[{label:torbox?'TorBox Connected':'Connect TorBox',icon:'download',val:torbox?'✓':'',action:torbox?()=>push(list('TorBox',[
+   {label:'Change API Key',action:()=>{b.pop();torboxSetup()}},
+   {label:'Disconnect TorBox',action:()=>{ncall('torboxKey',{set:''}).catch(()=>{});torbox=false;b.pop();replaceTop(settingsView())}}])):torboxSetup}]:[]),
  {label:'Connection Info',icon:'info',action:()=>push(msgView('Connection Info','Sign in with your Stremio email and password. Installed video add-ons such as Torrentio, Absolute Cinema and WebStreamr are retrieved automatically. Your password is never saved. In the iPhone app you stay signed in (the session is kept in the iPhone Keychain); on the website, reconnect after reloading. Apple/Google-only accounts need a Stremio password.'))},
  {label:'Playback Help',icon:'info',action:()=>push(msgView('Playback Help','Uses direct HTTPS streams from your installed Stremio add-ons. A TorBox “downloading” result is still being cached: reopen the title after it finishes or choose an instant source from another add-on. Raw torrents, external webpages and streams requiring custom headers cannot play here. Unsupported codecs may not play on iPhone.'))},
 ])}
@@ -145,7 +199,23 @@ function sources(item){
    return (Array.isArray(result.streams)?result.streams:[]).filter(s=>s&&typeof s==='object').map(stream=>({stream,addonName:a.name}));
   }));
   const streams=results.flatMap(r=>r.status==='fulfilled'?r.value:[]),direct=streams.filter(x=>playable(x.stream));
-  const torrents=streams.filter(x=>x.stream&&x.stream.infoHash&&!x.stream.url).length;
+  const torrentList=streams.filter(x=>x.stream&&/^[a-f0-9]{40}$/i.test(String(x.stream.infoHash||''))&&!x.stream.url);
+  const torrents=torrentList.length;
+  if(nat&&torbox&&torrents){
+   const hashes=[...new Set(torrentList.map(x=>x.stream.infoHash.toLowerCase()))].slice(0,80);
+   let cached={};try{cached=await tb('/v1/api/torrents/checkcached',{query:{hash:hashes.join(','),format:'object',list_files:'false'}})||{}}catch(e){}
+   const isCached=h=>!!(cached&&(cached[h]||cached[h.toUpperCase()]));
+   const rows=[...direct.map(x=>({...x,score:rank(x.stream)+(nat?0:0),kind:'direct'})),
+     ...torrentList.map(x=>({...x,kind:'torrent',hot:isCached(x.stream.infoHash.toLowerCase()),score:rank(x.stream)+(isCached(x.stream.infoHash.toLowerCase())?4:-3)}))]
+     .sort((a,b2)=>b2.score-a.score).slice(0,120);
+   return list('Choose Stream',rows.map(({stream:st,addonName,kind,hot},i)=>({label:(kind==='torrent'?(hot?'⚡ ':'⏳ '):'')+clean(st.name||st.title||'Source '+(i+1),60).replace(/\n/g,' '),
+    sub:[kind==='torrent'?(hot?'TorBox · instant':'TorBox · downloads first'):'',tag(st),addonName].filter(Boolean).join(' · '),chev:1,
+    action:()=>push(list('Stream Details',[
+     {label:'Play',icon:'play',action:()=>kind==='torrent'?playTorrent(st,item):play(st,item)},
+     {label:'Details',icon:'info',action:()=>push(msgView(clean(st.name||'Source'),clean(st.description||st.title,1000)||addonName))},
+    ]))})));
+  }
+  if(!direct.length&&nat&&!torbox&&torrents)throw Error('Only torrent sources came back ('+torrents+'). Connect TorBox in Stremio Settings and they’ll play here.');
   if(!direct.length)throw Error(results.every(r=>r.status==='rejected')?'Your video add-ons could not be reached. Try again later.':
    torrents?'Only torrent sources came back ('+torrents+'). The iPod can’t run Stremio’s torrent engine, but a debrid service turns torrents into direct links that play here: add TorBox or Real-Debrid to Torrentio in Stremio (Configure › Debrid), then Stremio Settings › Refresh Add-ons.':
    streams.length?'These results need an external webpage. Try a direct source from another add-on.':'No streams returned for this episode. Try another title or refresh your Stremio add-ons.');
