@@ -661,9 +661,7 @@ final class IPodPlayer: NSObject {
             if keys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
                 info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = IPodMotionArt.make(id: t.id, image: img, square: false, title: t.title, artist: t.artist)
             }
-            if keys.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
-                info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = IPodMotionArt.make(id: t.id, image: img, square: true, title: t.title, artist: t.artist)
-            }
+            // (the square variant is skipped: the Lock Screen uses the tall one, and making both doubled the wait)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
