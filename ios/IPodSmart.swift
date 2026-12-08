@@ -185,7 +185,7 @@ final class IPodPlace: NSObject, CLLocationManagerDelegate {
 /// full-bleed, edge-to-edge art when the app provides animated artwork; a still cover stays in a square box.
 @available(iOS 26.0, *)
 enum IPodMotionArt {
-    private static let fps: Int32 = 24, seconds = 8
+    private static let fps: Int32 = 20, seconds = 8
     private static let queue = DispatchQueue(label: "ipod.motionart", qos: .utility)
 
     private static var dir: URL {
@@ -210,7 +210,7 @@ enum IPodMotionArt {
             .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
             .map { Int($0.timeIntervalSince1970) } ?? 0
         let st = style
-        let key = "v4-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
+        let key = "v5-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
         let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
         // start making the video now, so it's ready (or nearly) when iOS asks; iOS gives up after about a minute
         var lk = look(image, st, title, artist); lk.id = id
@@ -239,6 +239,8 @@ enum IPodMotionArt {
     }
 
     private static func frame(_ image: UIImage, look: Look, size: CGSize, t: Double) -> UIImage {
+        // the still shown while the video is made: for Living, just the cover (the cut-out work happens off-screen)
+        let look = look.style == "living" ? Look(style: "pan", title: look.title, artist: look.artist, blurred: nil, id: look.id) : look
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
         return UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
             draw(image, look: look, in: ctx.cgContext, size: size, t: t, flipped: false)
@@ -1001,8 +1003,13 @@ enum IPodLiving {
         lock.lock(); defer { lock.unlock() }
         if let c = cache, c.key == key { return c.layers }
         // subject cut-out: a person first (most covers), else any foreground object, else what draws the eye
-        let (subject, back, how) = separate(src)
-        IPodCrashLog.shared.log("living cover \(id.prefix(24)): subject = \(how)")
+        let started = Date()
+        let (subjectFull, backFull, how) = separate(src)
+        // pre-draw both layers once at about the video's size (the subject with its shadow baked in), so each
+        // frame only moves two ready-made pictures instead of re-scaling and re-shadowing full-size art
+        let back = scaled(backFull, maxSide: 1300) ?? backFull
+        let subject = subjectFull.flatMap { shadowed(scaled($0, maxSide: 1300) ?? $0) }
+        IPodCrashLog.shared.log("living cover \(id.prefix(24)): subject = \(how), layers in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
         // the song's feel
         var energy = 0.45, bpm = 100.0
         if let url = IPodMusicStore.shared.fileURL(for: id), let m = IPodMood.analyze(url) {
@@ -1013,7 +1020,7 @@ enum IPodLiving {
         let beats = max(4, Int((bpm * loopSeconds / 60).rounded()))   // whole beats per loop: the pulse loops cleanly
         let (lum, tint) = palette(src)
         let l = Layers(back: back, subject: subject, energy: energy, beats: beats, dark: lum < 0.28, tint: tint, tone: IPodMotionArt.deepTone(src))
-        if !Thread.isMainThread { cache = (key, l) }   // the song isn't measured on the main thread: don't keep that guess
+        cache = (key, l)
         return l
     }
 
@@ -1061,6 +1068,26 @@ enum IPodLiving {
         let backCI = blurred.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: ci, kCIInputMaskImageKey: grown])
         guard let subj = ctx.createCGImage(subjectCI, from: ci.extent), let back = ctx.createCGImage(backCI, from: ci.extent) else { return (nil, src, "failed") }
         return (subj, back, how)
+    }
+
+    private static func scaled(_ img: CGImage, maxSide: CGFloat) -> CGImage? {
+        let k = min(1, maxSide / CGFloat(max(img.width, img.height)))
+        if k >= 1 { return img }
+        let w = Int(CGFloat(img.width) * k), h = Int(CGFloat(img.height) * k)
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.interpolationQuality = .high; c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return c.makeImage()
+    }
+
+    /// The subject with its soft shadow drawn in, same size as the subject image.
+    private static func shadowed(_ img: CGImage) -> CGImage? {
+        let w = img.width, h = img.height
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return img }
+        c.setShadow(offset: CGSize(width: 0, height: -CGFloat(h) * 0.012), blur: CGFloat(h) * 0.03, color: UIColor(white: 0, alpha: 0.55).cgColor)
+        c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return c.makeImage() ?? img
     }
 
     /// Share of the mask that is "on" (0...1), from a small copy.
@@ -1119,6 +1146,7 @@ enum IPodLiving {
     /// One frame at loop position t (0..<1), into a top-left (y down) context.
     static func draw(_ src: CGImage, id: String, in cg: CGContext, size: CGSize, t: Double) {
         let L = layers(src, id: id)
+        cg.interpolationQuality = .medium
         let W = size.width, H = size.height, tau = 2 * Double.pi
         let s1 = sin(tau * t), c1 = cos(tau * t)
         let calm = 1 - L.energy
@@ -1139,10 +1167,7 @@ enum IPodLiving {
             let fgScale = CGFloat(1.13 + 0.04 * breathe + 0.04 * beat)   // the subject breathes more than the background: it reads as closer
             let off = CGPoint(x: -W * amp * 0.9 * CGFloat(s1), y: -H * amp * 0.5 * CGFloat(c1))
             let r = CGRect(x: -W * (fgScale - 1) / 2 + off.x, y: -H * (fgScale - 1) / 2 + off.y, width: W * fgScale, height: H * fgScale)
-            cg.saveGState()
-            cg.setShadow(offset: CGSize(width: 0, height: 14), blur: 40, color: UIColor(white: 0, alpha: 0.55).cgColor)
-            fill(subj, r, in: cg)
-            cg.restoreGState()
+            fill(subj, r, in: cg)   // its shadow is already drawn in
         }
 
         // 3. light: a leak in the cover's own colour circling the frame (calm songs), a flash on the beat (energetic)
