@@ -3793,7 +3793,16 @@ async function exportArtBlob(song){
     const r=await fetch(u);if(!r.ok)return null;
     const b=await r.blob();
     if(!b||!b.size||!/^image\//.test(b.type||''))return null;
-    return b;
+    // Classic iPods and iTunes only show JPEG/PNG covers, and big ones can be skipped: make a square 600px JPEG
+    try{
+      const bm=await createImageBitmap(b),side=Math.min(bm.width,bm.height),c=document.createElement('canvas');
+      c.width=c.height=600;
+      c.getContext('2d').drawImage(bm,(bm.width-side)/2,(bm.height-side)/2,side,side,0,0,600,600);
+      bm.close?.();
+      const j=await new Promise(res=>c.toBlob(res,'image/jpeg',0.9));
+      if(j&&j.size)return j;
+    }catch(e){}
+    return /^image\/(jpeg|png)$/.test(b.type)?b:null;
   }catch(e){return null}
 }
 const MUSIC_EXPORT_README_TAGGED=[
