@@ -186,7 +186,7 @@ final class IPodPlace: NSObject, CLLocationManagerDelegate {
 @available(iOS 26.0, *)
 enum IPodMotionArt {
     private static let fps: Int32 = 20, seconds = 8
-    private static let queue = DispatchQueue(label: "ipod.motionart", qos: .utility)
+    private static let queue = DispatchQueue(label: "ipod.motionart", qos: .background)
 
     private static var dir: URL {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("MotionArt")
@@ -233,7 +233,8 @@ enum IPodMotionArt {
         let st = style
         let ptag = st == "living" ? IPodLiving.Prefs.current.tag : ""
         let key = "v7-\(IPodMusicStore.safe(id))-\(square ? "1x1" : "3x4")-\(st)\(ptag)-\(Int(image.size.width))-\(stamp)-\(abs((title + artist).hashValue) % 100_000)"
-        let size = square ? CGSize(width: 1080, height: 1080) : CGSize(width: 900, height: 1200)
+        // Living is drawn at 600×800 (a third of the pixels); iOS scales it up and its soft motion hides the difference
+        let size = square ? CGSize(width: 1080, height: 1080) : (st == "living" ? CGSize(width: 600, height: 800) : CGSize(width: 900, height: 1200))
         // the same song keeps the very same artwork object: Now Playing is refreshed on every play, pause and seek,
         // and handing iOS a new object each time can make it start over and never get to the video
         _ = watcher
@@ -242,7 +243,7 @@ enum IPodMotionArt {
         if let same = made[key] { return same }
         // start making the video now, so it's ready (or nearly) when iOS asks; iOS gives up after about a minute
         var lk = look(image, st, title, artist); lk.id = id
-        Task.detached(priority: .utility) { _ = await video(key: key, image: image, look: lk, size: size) }
+        Task.detached(priority: .background) { _ = await video(key: key, image: image, look: lk, size: size) }
         let art = MPMediaItemAnimatedArtwork(artworkID: key, previewImageRequestHandler: { _ in
             frame(image, look: lk, size: size, t: 0)
         }, videoAssetFileURLRequestHandler: { _ in
@@ -516,7 +517,7 @@ enum IPodMotionArt {
             CVPixelBufferUnlockBaseAddress(buf, [])
             if !adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: fps)) { writer.cancelWriting(); return false }
             // breathe between frames: with the phone locked iOS closes apps that keep the CPU busy for too long
-            usleep(look.style == "living" ? 40_000 : 25_000)
+            usleep(look.style == "living" ? 60_000 : 25_000)
         }
         input.markAsFinished()
         let sem = DispatchSemaphore(value: 0)
