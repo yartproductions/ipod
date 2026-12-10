@@ -6971,8 +6971,8 @@ window.ipodPlaylistImportBridge=Object.freeze({list,push,replaceTop,top,msgView,
   }
   window.ipodSongNotes={open,close};
   let last=0;
-  document.addEventListener('dblclick',e=>{if(e.target.closest&&e.target.closest('#np .art,#np .stage')&&!e.target.closest('.song-notes')){e.preventDefault();open()}},true);
-  document.addEventListener('touchend',e=>{const t=e.target.closest&&e.target.closest('#np .art,#np .stage');if(!t||e.target.closest('.song-notes'))return;
+  document.addEventListener('dblclick',e=>{if(e.target.closest&&e.target.closest('#np .art,#np .stage,#np .vinyl-jacket,#np .sleeve,#np .cv')&&!e.target.closest('.song-notes')){e.preventDefault();open()}},true);
+  document.addEventListener('touchend',e=>{const t=e.target.closest&&e.target.closest('#np .art,#np .stage,#np .vinyl-jacket,#np .sleeve,#np .cv');if(!t||e.target.closest('.song-notes'))return;
     const now=Date.now();if(now-last<320){e.preventDefault();last=0;open()}else last=now},{passive:false,capture:true});
 })();
 </script>
