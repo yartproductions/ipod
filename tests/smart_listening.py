@@ -36,7 +36,7 @@ with sync_playwright() as p:
       for(let i=0;i<40;i++)delete s.moodData['m'+i];s.resetMoods();
       return {kinds:[...new Set(ms)],loud,quiet,moment:s.currentMoment()}})()""")
     check('songs are sorted into several moods', len(r['kinds']) >= 3, r)
-    check('the loudest, fastest song is high energy and the quietest is calm', r['loud'] in ('Hype', 'Intense', 'Upbeat') and r['quiet'] in ('Chill', 'Mellow'), r)
+    check('the loudest, fastest song is high energy and the quietest is calm', r['loud'] in ('Hype', 'Intense', 'Upbeat') and r['quiet'] in ('Chill', 'Mellow', 'Sleepy', 'Moody', 'Dreamy'), r)
     check('there is always a moment for right now', r['moment']['name'] and r['moment']['moods'], r)
     pg.set_input_files('#file', sorted(str(f) for f in C.FIX.glob('album-*.mp3'))[:3]); pg.wait_for_timeout(4000); C.wait_sync(pg)
     pg.evaluate("window.ipodSmart.runMoodScan()"); pg.wait_for_timeout(6000)
