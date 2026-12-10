@@ -1215,6 +1215,19 @@ html.glare-on .glare{opacity:1}
 .mapv .mp.sel span{border-color:#2f7cf6}
 .mapv .mp.me span{border-color:#34c759}
 .mapv .mattr{position:absolute;right:3px;bottom:2px;font:9px system-ui;color:#333;background:rgba(255,255,255,.7);padding:0 3px;border-radius:3px}
+
+/* Song notes: double tap the cover to flip it to the artist photo and what the song is about (from Wikipedia) */
+.song-notes{position:absolute;inset:0;z-index:40;background:linear-gradient(180deg,#f4f6f9,#dde2ea);color:#111;overflow:auto;
+  -webkit-overflow-scrolling:touch;padding:10px 12px 14px;animation:notesFlip .38s ease-out;transform-origin:50% 50%;font-size:12px;line-height:1.4}
+.song-notes.out{animation:notesFlipOut .25s ease-in forwards}
+@keyframes notesFlip{from{transform:perspective(600px) rotateY(-90deg);opacity:.3}to{transform:none;opacity:1}}
+@keyframes notesFlipOut{to{transform:perspective(600px) rotateY(90deg);opacity:.3}}
+.song-notes .who{display:flex;gap:10px;align-items:center;margin-bottom:8px}
+.song-notes .pic{width:86px;height:86px;border-radius:8px;flex:none;background:#b7c0cc center/cover no-repeat;box-shadow:0 3px 10px rgba(0,0,0,.25)}
+.song-notes h3{margin:0;font-size:14px}.song-notes .sub{color:#555;font-size:11px}
+.song-notes h4{margin:10px 0 3px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#3a5a8c}
+.song-notes p{margin:0 0 6px}.song-notes .src{margin-top:8px;font-size:10px;color:#777}
+.song-notes .src a{color:#3a5a8c}.song-notes .hint{font-size:10px;color:#888;text-align:center;margin-top:6px}
 </style>
 </head>
 <body>
@@ -6390,6 +6403,7 @@ function press(btn){
   wake();
   if(holdOn){showLock();return}
   if(window.ipodVideos?.playing){window.ipodVideos.control(btn);return}
+  if(btn==='menu'&&window.ipodSongNotes?.close()){return}
   if(sheet){sheetPress(btn);return}
   if(top().type==='brick'&&btn!=='menu'){click();brickInput(top(),btn,0);return}
   if(top().type==='quiz'&&btn!=='menu'){quizInput(top(),btn,0);return}
@@ -6905,5 +6919,62 @@ window.ipodPlaylistImportBridge=Object.freeze({list,push,replaceTop,top,msgView,
 <script src="./track-match.js" defer></script>
 <script src="./playlist-import.js" defer></script>
 <script src="./games.js" defer></script>
+
+<script>
+/* Song notes: double tap the cover on Now Playing. Wikipedia only (artist photo + the song's background/meaning). */
+(function(){
+  const W='https://en.wikipedia.org';
+  const cache=new Map();
+  const j=u=>fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
+  const clean=t=>String(t||'').replace(/\s*[\(\[](official|lyric|audio|video|visualizer|hd|4k|remaster)[^\)\]]*[\)\]]/ig,'').replace(/\s*(ft\.|feat\.).*$/i,'').trim();
+  async function search(q){const r=await j(W+'/w/rest.php/v1/search/page?limit=6&q='+encodeURIComponent(q));return r&&r.pages||[]}
+  async function summary(title){return j(W+'/api/rest_v1/page/summary/'+encodeURIComponent(title.replace(/ /g,'_')))}
+  async function sections(title){
+    const r=await j(W+'/w/api.php?action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&format=json&origin=*&titles='+encodeURIComponent(title));
+    const pg=r&&r.query&&Object.values(r.query.pages||{})[0];const txt=pg&&pg.extract||'';
+    const out=[];const re=/\n==+\s*([^=]+?)\s*==+\n([\s\S]*?)(?=\n==+\s*[^=]+==+\n|$)/g;let m;
+    while((m=re.exec(txt))){const h=m[1].trim(),b=m[2].trim();
+      if(b&&/background|composition|lyric|meaning|theme|inspiration|writing|interpretation|content/i.test(h))out.push({h,b:b.slice(0,1400)})}
+    return out.slice(0,4);
+  }
+  async function load(song){
+    const title=clean(song.nowTitle||song.title),artist=clean((song.nowArtist||song.artist||'').replace(/\s*-\s*topic$/i,''));
+    const key=title+'|'+artist;if(cache.has(key))return cache.get(key);
+    const job=(async()=>{
+      const [songHits,artistHits]=await Promise.all([search(title+' '+artist+' song'),artist?search(artist):[]]);
+      const low=x=>String(x||'').toLowerCase();
+      const songPage=songHits.find(p=>/song|single/i.test(p.description||'')&&low(p.title).includes(low(title).slice(0,12)))||null;
+      const artPage=artistHits.find(p=>!/song|single|album/i.test(p.description||''))||null;
+      const [ss,as,secs]=await Promise.all([songPage?summary(songPage.title):null,artPage?summary(artPage.title):null,songPage?sections(songPage.title):[]]);
+      return {title,artist,song:ss,artistInfo:as,secs};
+    })();
+    cache.set(key,job);return job;
+  }
+  const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const paras=t=>String(t||'').split(/\n+/).filter(Boolean).map(x=>'<p>'+esc(x)+'</p>').join('');
+  function close(){const n=document.querySelector('.song-notes');if(!n)return false;n.classList.add('out');setTimeout(()=>n.remove(),240);return true}
+  async function open(){
+    const np=document.getElementById('np');const song=typeof cur==='function'?cur():null;if(!np||!song)return;
+    if(close())return;
+    const n=document.createElement('div');n.className='song-notes';
+    n.innerHTML='<div class="who"><div class="pic"></div><div><h3>'+esc(song.title)+'</h3><div class="sub">'+esc(song.artist)+'</div></div></div><p class="sub">Looking it up on Wikipedia…</p>';
+    np.appendChild(n);n.addEventListener('dblclick',e=>{e.stopPropagation();close()});
+    const d=await load(song);if(!n.isConnected)return;
+    const pic=(d.artistInfo&&(d.artistInfo.thumbnail||d.artistInfo.originalimage))||null;
+    let h='<div class="who"><div class="pic"'+(pic?' style="background-image:url(&quot;'+esc(pic.source)+'&quot;)"':'')+'></div><div><h3>'+esc(d.title)+'</h3><div class="sub">'+esc(d.artist)+'</div>'+
+      (d.artistInfo&&d.artistInfo.description?'<div class="sub">'+esc(d.artistInfo.description)+'</div>':'')+'</div></div>';
+    if(d.song){h+='<h4>About the song</h4>'+paras(d.song.extract);for(const x of d.secs)h+='<h4>'+esc(x.h)+'</h4>'+paras(x.b)}
+    else h+='<h4>About the song</h4><p>Wikipedia has no page for this song yet.</p>'+(d.artistInfo&&d.artistInfo.extract?'<h4>About '+esc(d.artist)+'</h4>'+paras(d.artistInfo.extract):'');
+    const links=[d.song,d.artistInfo].filter(Boolean).map(x=>'<a href="'+esc(x.content_urls&&x.content_urls.mobile&&x.content_urls.mobile.page||'#')+'" target="_blank">'+esc(x.title)+'</a>').join(' · ');
+    h+='<div class="src">From Wikipedia (CC BY-SA)'+(links?': '+links:'')+'</div><div class="hint">Double tap or press Menu to flip back</div>';
+    n.innerHTML=h;
+  }
+  window.ipodSongNotes={open,close};
+  let last=0;
+  document.addEventListener('dblclick',e=>{if(e.target.closest&&e.target.closest('#np .art,#np .stage')&&!e.target.closest('.song-notes')){e.preventDefault();open()}},true);
+  document.addEventListener('touchend',e=>{const t=e.target.closest&&e.target.closest('#np .art,#np .stage');if(!t||e.target.closest('.song-notes'))return;
+    const now=Date.now();if(now-last<320){e.preventDefault();last=0;open()}else last=now},{passive:false,capture:true});
+})();
+</script>
 </body>
 </html>
