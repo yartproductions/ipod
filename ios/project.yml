@@ -57,6 +57,7 @@ targets:
         UIViewControllerBasedStatusBarAppearance: false
         UIBackgroundModes: [audio]
         NSLocationAlwaysAndWhenInUseUsageDescription: Share an approximate location (about 1 km) with the friends you choose, even when the iPod app is closed, and get a heads-up when they're nearby.
+        NSMicrophoneUsageDescription: Clap to Play listens for a double clap while the app is open to start your most-played mix. Nothing is recorded.
         NSLocationWhenInUseUsageDescription: Moments checks if you're near a park, beach or the water, or on the move, to pick music that fits.
         NSAlarmKitUsageDescription: The iPod uses alarms to wake you up with your music, even when your iPhone is locked or on Silent.
         ITSAppUsesNonExemptEncryption: false

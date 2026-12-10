@@ -1276,3 +1276,80 @@ enum IPodLiving {
         IPodMotionArt.bottomFade(cg, size: size, tone: L.tone)
     }
 }
+
+// MARK: - Clap to Play: a double clap while the app is open starts your most-played mix
+
+/// Listens to the microphone only while the app is open and the setting is on. Two sharp claps
+/// 0.15–0.7 s apart call `window.ipodClap()` in the page. Nothing is recorded or saved.
+final class IPodClap {
+    static let shared = IPodClap()
+    var onDoubleClap: (() -> Void)?
+    private(set) var enabled = UserDefaults.standard.bool(forKey: "ipod.clap")
+    private let engine = AVAudioEngine()
+    private var running = false
+    private var floor: Float = 0.01          // background loudness (music, room noise), tracked slowly
+    private var lastClap: TimeInterval = 0, quietSince: TimeInterval = 0, cooldown: TimeInterval = 0
+
+    private init() {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.sync() }
+        nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
+    }
+
+    /// The audio session the player should use: playback normally, play-and-record while listening for claps.
+    static func applySession() {
+        let s = AVAudioSession.sharedInstance()
+        if shared.enabled && UIApplication.shared.applicationState == .active {
+            try? s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay])
+        } else {
+            try? s.setCategory(.playback, mode: .default)
+        }
+    }
+
+    func set(_ on: Bool, done: @escaping (Bool) -> Void) {
+        if !on { enabled = false; UserDefaults.standard.set(false, forKey: "ipod.clap"); stop(); done(false); return }
+        AVAudioApplication.requestRecordPermission { ok in
+            DispatchQueue.main.async {
+                self.enabled = ok; UserDefaults.standard.set(ok, forKey: "ipod.clap")
+                self.sync(); done(ok)
+            }
+        }
+    }
+
+    func sync() { enabled && UIApplication.shared.applicationState == .active ? start() : stop() }
+
+    private func start() {
+        guard !running else { return }
+        IPodClap.applySession(); try? AVAudioSession.sharedInstance().setActive(true)
+        let input = engine.inputNode, fmt = input.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0 else { return }
+        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.listen(buf, rate: fmt.sampleRate) }
+        do { try engine.start(); running = true } catch { input.removeTap(onBus: 0) }
+    }
+
+    private func stop() {
+        guard running else { return }
+        engine.inputNode.removeTap(onBus: 0); engine.stop(); running = false
+        IPodClap.applySession(); try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    private func listen(_ buf: AVAudioPCMBuffer, rate: Double) {
+        guard let d = buf.floatChannelData?[0] else { return }
+        let n = Int(buf.frameLength); if n == 0 { return }
+        var peak: Float = 0, sum: Float = 0
+        for i in 0..<n { let v = abs(d[i]); sum += v * v; if v > peak { peak = v } }
+        let rms = (sum / Float(n)).squareRoot()
+        let now = Date().timeIntervalSince1970
+        // a clap: a very sharp peak far above the background, with a spiky (not sustained) shape
+        let sharp = peak > 0.3 && peak > floor * 9 && peak > rms * 4.5
+        if sharp && now - quietSince > 0.06 && now > cooldown {
+            if now - lastClap > 0.15 && now - lastClap < 0.7 {
+                lastClap = 0; cooldown = now + 3
+                DispatchQueue.main.async { self.onDoubleClap?() }
+            } else { lastClap = now }
+            quietSince = now
+        } else {
+            floor = floor * 0.97 + rms * 0.03
+        }
+    }
+}

@@ -520,7 +520,7 @@ final class IPodPlayer: NSObject {
 
     private func activateSession() {
         let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .default)
+        IPodClap.applySession()
         try? s.setActive(true)
     }
 
