@@ -2325,6 +2325,7 @@ function musicRootMenu(){return list('Music',()=>[
   {label:'Music Home',icon:'music',action:go(musicHome),chev:1},
   {label:'Shuffle Songs',icon:'shuffle',action:()=>shuffleAll()},
   {label:'Moods',icon:'music',chev:1,action:go(moodsMenu)},
+  {label:'Replay',icon:'album',chev:1,action:go(wrappedMenu)},
   {label:'DJ Mode',icon:'shuffle',chev:1,action:go(djMenu)},
   {label:'Playlists',icon:'playlist',chev:1,action:go(musicPlaylistsMenu)},
   {label:'Together',icon:'people',val:window.ipodListen?.role==='host'?'Hosting':window.ipodListen?.role==='guest'?'Joined':'',chev:1,action:go(musicTogetherMenu)},
@@ -3312,9 +3313,12 @@ function appIconMenu(){
 /* ---------- Moods & Moments: songs sort themselves by feel, and the iPod picks for the moment ---------- */
 // Each downloaded song is listened to once (40 s from the middle) for loudness, tempo and brightness.
 // Moods are worked out relative to your own library, so "calm" means calm for what you listen to.
-const MOODS=['Hype','Upbeat','Intense','Chill','Mellow'];
+const MOODS=['Hype','Upbeat','Intense','Groovy','Chill','Focus','Dreamy','Moody','Mellow','Sleepy'];
 const MOOD_INFO={Hype:'Loud and fast. Workouts, hype moments.',Upbeat:'Bright and moving. Good-mood songs.',
-  Intense:'Heavy and driving, darker edge.',Chill:'Easygoing and light. Background, sunny days.',Mellow:'Slow and soft. Late nights, winding down.'};
+  Intense:'Heavy and driving, darker edge.',Groovy:'A beat you can move to, not too loud. Cooking, getting ready.',
+  Chill:'Easygoing and light. Background, sunny days.',Focus:'Steady and even, nothing jumps out. Studying, working.',
+  Dreamy:'Soft and airy, a little floaty. Daydreaming, long drives at night.',Moody:'Soft and dark. When you are in your feelings.',
+  Mellow:'Slow and soft. Late nights, winding down.',Sleepy:'The quietest, slowest songs you have. Falling asleep.'};
 const MOOD_KEY='ipod.moods.v1';
 const moodData=ls.get(MOOD_KEY,{});   // id -> {rms,zcr,bpm,punch} | {fail:1} ; plus manual: {set:'Chill'}
 const moodState={running:false,done:0,total:0};
@@ -3375,7 +3379,9 @@ function moodOf(x){
   const loud=pct(moodCache.rms,d.rms),bright=pct(moodCache.zcr,d.zcr),punch=pct(moodCache.punch,d.punch);
   const fast=d.bpm?Math.min(1,Math.max(0,(d.bpm-75)/85)):.5;
   const energy=.5*loud+.3*fast+.2*punch;
-  const mood=energy>.7?'Hype':energy>.5?(bright>.45?'Upbeat':'Intense'):(bright>.5||energy>.38?'Chill':'Mellow');
+  const mood=energy>.75?'Hype':energy>.58?(bright>.5?'Upbeat':'Intense')
+    :energy>.42?(punch>.55?'Groovy':bright>.5?'Chill':'Focus')
+    :energy<.2?'Sleepy':bright>.6?'Dreamy':bright<.35?'Moody':'Mellow';
   moodCache.out.set(x.id,mood);return mood;
 }
 function songsInMood(...ms){return liveSongs().filter(x=>!isYT(x)&&ms.includes(moodOf(x)))}
@@ -3386,6 +3392,7 @@ function moodsMenu(){
     const live=liveSongs().filter(x=>!isYT(x)),known=live.filter(x=>moodOf(x)).length;
     return [
       ...(moodState.running||known<live.length?[{label:moodState.running?'Listening to your songs…':'Sorting songs…',val:known+' of '+live.length}]:[]),
+      {label:'Not Sure How I Feel',icon:'shuffle',chev:0,action:()=>startMoodFinder()},
       ...MOODS.map(m=>{const ss=songsInMood(m);return {label:m,icon:'music',val:String(ss.length),chev:1,
         action:()=>ss.length?push(list(m,()=>[
           {label:'Play '+m,icon:'shuffle',action:()=>playList(smartShuffle(songsInMood(m)),0)},
@@ -3410,17 +3417,18 @@ function currentMoment(){
   const h=new Date().getHours(),p=placeInfo||{};
   if(togetherInfo&&togetherInfo.names.length)return {name:'With '+togetherInfo.names.join(' & '),moods:['Upbeat','Chill','Hype'],together:togetherInfo.artists};
   const moving=(p.speed||0)>7,scenic=!!p.scenic;
-  if(scenic&&moving)return {name:'Scenic Drive',moods:['Upbeat','Chill','Hype']};
-  if(scenic)return {name:p.kind==='water'?'By the Water':'Outdoors',moods:['Chill','Upbeat','Mellow']};
-  if(moving)return {name:'On the Move',moods:['Upbeat','Hype','Intense']};
-  if(h>=5&&h<11)return {name:'Morning',moods:['Upbeat','Chill']};
-  if(h>=11&&h<17)return {name:'Daytime',moods:['Upbeat','Hype','Chill']};
-  if(h>=17&&h<22)return {name:'Evening',moods:['Chill','Upbeat','Mellow']};
-  return {name:'Late Night',moods:['Mellow','Chill']};
+  if(scenic&&moving)return {name:'Scenic Drive',moods:['Upbeat','Chill','Hype','Dreamy']};
+  if(scenic)return {name:p.kind==='water'?'By the Water':'Outdoors',moods:['Chill','Dreamy','Upbeat','Mellow']};
+  if(moving)return {name:'On the Move',moods:['Upbeat','Hype','Intense','Groovy']};
+  if(h>=5&&h<11)return {name:'Morning',moods:['Upbeat','Chill','Groovy']};
+  if(h>=11&&h<17)return {name:'Daytime',moods:['Upbeat','Hype','Chill','Focus','Groovy']};
+  if(h>=17&&h<22)return {name:'Evening',moods:['Chill','Groovy','Dreamy','Mellow']};
+  return {name:'Late Night',moods:['Mellow','Moody','Dreamy','Sleepy']};
 }
 function momentLabel(){return currentMoment().name}
 function momentPicks(pool,n){
   const m=momentMode||currentMoment();
+  if(m.finder)return finderPicks(pool,n,m.finder);
   const fit=pool.filter(x=>m.moods.includes(moodOf(x)));
   let main=smartShuffle(fit.length>=6?fit:pool);
   if(m.together&&m.together.length){   // with friends: songs by artists they like lead, interleaved with the mood
@@ -3445,6 +3453,45 @@ async function startMoment(){
   queue=momentPicks(live,25);qi=0;momentMode=m;
   load(true);push(nowView());
   toastMoment(m);
+}
+/* Not Sure How I Feel: plays a little of every mood, and learns from what you skip and what you let play.
+   A song you skip in under 25 s counts against its mood; one you let play counts for it. */
+function finderPicks(pool,n,f){
+  const by={};for(const x of smartShuffle(pool)){const md=moodOf(x);if(md)(by[md]=by[md]||[]).push(x)}
+  const ms=Object.keys(by);if(!ms.length)return smartShuffle(pool).slice(0,n);
+  const out=[];
+  for(let k=0;k<n;k++){
+    const live=ms.filter(md=>by[md].length);if(!live.length)break;
+    const tot=live.reduce((a,md)=>a+(f.w[md]||1),0);let r=Math.random()*tot,pick=live[0];
+    for(const md of live){r-=(f.w[md]||1);if(r<=0){pick=md;break}}
+    out.push(by[pick].shift());
+  }
+  return out;
+}
+var finderTimer=null;
+function startMoodFinder(){
+  const live=liveSongs().filter(x=>!isYT(x));
+  if(!live.length){push(msgView('Not Sure How I Feel','Add some music first.'));return}
+  if(!moodState.running)setTimeout(runMoodScan,0);
+  const f={w:{},heard:0,told:false};
+  latestPlayRequest++;importedPlayback=null;momentMode={name:'Finding Your Mood',moods:MOODS,finder:f};
+  queue=finderPicks(live,3,f);qi=0;load(true);push(nowView());
+  try{setHdrTask('Skip what doesn’t fit, I’ll learn',1,true)}catch(e){}
+  clearInterval(finderTimer);let curId=cur()?.id,since=Date.now();
+  finderTimer=setInterval(()=>{
+    if(!momentMode||momentMode.finder!==f){clearInterval(finderTimer);return}
+    const c=cur();if(!c)return;
+    if(c.id!==curId){
+      const prev=songs.find(x=>x.id===curId),md=prev&&moodOf(prev),played=(Date.now()-since)/1000;
+      if(md){f.w[md]=Math.max(.15,Math.min(12,(f.w[md]||1)*(played<25?.45:1.7)));f.heard++}
+      curId=c.id;since=Date.now();
+      const top=Object.entries(f.w).sort((a,b)=>b[1]-a[1])[0];
+      if(!f.told&&f.heard>=4&&top&&top[1]>=2.5){f.told=true;momentMode.name='Feeling '+top[0];
+        try{setHdrTask('Sounds like you’re feeling '+top[0],1,true)}catch(e){}}
+    }
+    if(qi>=queue.length-2){const inQ=new Set(queue.map(x=>x.id));const more=finderPicks(liveSongs().filter(x=>!isYT(x)&&!inQ.has(x.id)),3,f);
+      if(more.length){queue.push(...more);try{setSession()}catch(e){}}}
+  },1000);
 }
 function toastMoment(m){try{setHdrTask(m.name+' · '+m.moods.slice(0,2).join(' & '),1,true)}catch(e){}}
 // --- Expiry: when a free-account build stops opening, so it can be rebuilt in time
@@ -3963,6 +4010,9 @@ function wrappedCards(label,st){
   if(ta.length)cards.push({bg:'#4776e6,#8e54e9',html:`<small>Top artist</small><h2>${esc(ta[0][0])}</h2><p>${ta[0][1]} plays</p>${ta.length>1?`<ol class="mini">${ta.slice(1).map(([a,n])=>`<li><b>${esc(a)}</b><em>${n}</em></li>`).join('')}</ol>`:''}`});
   if(tal.length){const [al,ar]=tal[0][0].split('\u0000');const x=songs.find(y=>y.album===al&&y.artist===ar);
     cards.push({bg:'#f7971e,#ffd200',dark:1,html:`<small>Album on repeat</small><div class="wart" style="background-image:url(&quot;${esc(x?artFor(x):genArt(al,ar))}&quot;)"></div><h2>${esc(al)}</h2><p>${esc(ar)}</p>`})}
+  {const mc={};for(const [id,n] of Object.entries(st.songs)){const x=songs.find(y=>y.id===id),md=x&&moodOf(x);if(md)mc[md]=(mc[md]||0)+n}
+   const tm=topN(mc,3),tot=Object.values(mc).reduce((a,b)=>a+b,0);
+   if(tm.length&&tot)cards.push({bg:'#614385,#516395',html:`<small>Your mood</small><h2>Mostly ${esc(tm[0][0])}</h2><p>${esc(MOOD_INFO[tm[0][0]]||'')}</p><ol class="mini">${tm.map(([m,n])=>`<li><b>${esc(m)}</b><em>${Math.round(n*100/tot)}%</em></li>`).join('')}</ol>`})}
   cards.push({bg:'#0f2027,#2c5364',html:`<small>Your listening personality</small><h2>${pz[0]}</h2><p>${pz[1]}<br>Busiest hour: ${hr(peak)}</p>`});
   const got=Object.entries(ach.unlocked).filter(([,t])=>label.includes(String(new Date(t).getFullYear()))&&(label.length<=4||ymOf(t)===wrappedKey)).map(([id])=>ACHIEVEMENTS.find(a=>a[0]===id)?.[1]).filter(Boolean);
   if(got.length)cards.push({bg:'#da4453,#89216b',html:`<small>Achievements unlocked</small><h1>${got.length}</h1><p>${got.slice(0,4).map(esc).join(' · ')}${got.length>4?' …':''}</p>`});
