@@ -6953,12 +6953,18 @@ window.ipodPlaylistImportBridge=Object.freeze({list,push,replaceTop,top,msgView,
   const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const paras=t=>String(t||'').split(/\n+/).filter(Boolean).map(x=>'<p>'+esc(x)+'</p>').join('');
   function close(){const n=document.querySelector('.song-notes');if(!n)return false;n.classList.add('out');setTimeout(()=>n.remove(),240);return true}
+  let lastToggle=0;
   async function open(){
-    const np=document.getElementById('np');const song=typeof cur==='function'?cur():null;if(!np||!song)return;
+    // touch and the browser's own double-click both fire for one double tap: only act once
+    const now=Date.now();if(now-lastToggle<600)return;lastToggle=now;
+    const np=document.getElementById('np');const song=window.ipodFriendsBridge?.cur?.()||(window.ipodSmart?.queue?.()||[])[0]||null;if(!np||!song)return;
     if(close())return;
     const n=document.createElement('div');n.className='song-notes';
     n.innerHTML='<div class="who"><div class="pic"></div><div><h3>'+esc(song.title)+'</h3><div class="sub">'+esc(song.artist)+'</div></div></div><p class="sub">Looking it up on Wikipedia…</p>';
-    np.appendChild(n);n.addEventListener('dblclick',e=>{e.stopPropagation();close()});
+    const host=document.getElementById('screen')||np.parentElement;host.appendChild(n);
+    // close on its own if the song changes
+    const sid=song.id;const watch=setInterval(()=>{if(!n.isConnected){clearInterval(watch);return}
+      const c=window.ipodFriendsBridge?.cur?.();if(!document.getElementById('np')||(c&&c.id!==sid)){clearInterval(watch);close()}},800);n.addEventListener('dblclick',e=>{e.stopPropagation();close()});
     const d=await load(song);if(!n.isConnected)return;
     const pic=(d.artistInfo&&(d.artistInfo.thumbnail||d.artistInfo.originalimage))||null;
     let h='<div class="who"><div class="pic"'+(pic?' style="background-image:url(&quot;'+esc(pic.source)+'&quot;)"':'')+'></div><div><h3>'+esc(d.title)+'</h3><div class="sub">'+esc(d.artist)+'</div>'+
