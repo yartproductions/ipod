@@ -2614,6 +2614,7 @@ function settingsMenu(){
     {label:'Flow Track List',val:settings.flowTracks==='Off'?'Off':'On',action:()=>{settings.flowTracks=settings.flowTracks==='Off'?'On':'Off';saveSettings();render()}},
     {label:'Mac Display',val:window.ipodMac?.status==='on'?'Connected':'',chev:1,action:()=>window.ipodMac?window.ipodMac.open():push(msgView('Mac Display Unavailable','Reload the iPod to load Mac Display.'))},
     {label:'Shake to Shuffle',val:settings.shakeShuffle,action:()=>toggleShakeShuffle()},
+    ...(nstoreH()?[{label:'Clap to Play',val:settings.clap==='On'?'On':'Off',action:()=>toggleClap()}]:[]),
     {label:'Bright Screen (HDR)',val:hdrCapable()?settings.brightScreen:'Not Supported',action:()=>{
       if(!hdrCapable())return push(msgView('Bright Screen','This display or browser doesn’t show HDR brightness.'));
       settings.brightScreen={Off:'On',On:'Max',Max:'Off'}[settings.brightScreen]||'On';saveSettings();applyHDR();render()}},
@@ -2931,6 +2932,29 @@ function stopShakeListening(){
 const needsMotionAsk=()=>typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function';
 function shakeOn(){settings.shakeShuffle='On';saveSettings();startShakeListening();if(top().type==='list'||top().type==='msg')render();triggerHaptic('success')}
 async function askMotion(){try{return await DeviceMotionEvent.requestPermission()}catch(e){return 'error'}}
+/* Clap to Play: double clap (app open) starts a mix of the songs you play most. The iPhone app listens. */
+function mostPlayedMix(){
+  const live=liveSongs().filter(x=>!isYT(x));const by=new Map(live.map(x=>[x.id,x]));
+  const recent=playCounts(Date.now()-90*DAY),all=playCounts();
+  const score=id=>(recent.get(id)||0)*2+(all.get(id)||0);
+  const ranked=[...new Set([...recent.keys(),...all.keys()])].filter(id=>by.has(id)).sort((a,b)=>score(b)-score(a)).slice(0,50).map(id=>by.get(id));
+  return smartShuffle(ranked.length>=5?ranked:live).slice(0,50);
+}
+window.ipodClap=()=>{
+  if(holdOn)return;
+  const mix=mostPlayedMix();if(!mix.length)return;
+  latestPlayRequest++;importedPlayback=null;momentMode=null;queue=mix;qi=0;load(true);
+  if(top()?.title!=='Now Playing')push(nowView());
+  try{setHdrTask('👏 Your most played',1,true);triggerHaptic('impact')}catch(e){}
+};
+async function toggleClap(){
+  const on=settings.clap!=='On';
+  let ok=false;try{ok=await nstore('clap',{on})}catch(e){}
+  settings.clap=on&&ok?'On':'Off';saveSettings();render();
+  if(on&&!ok)push(msgView('Clap to Play','Allow the microphone for iPod in Settings › Privacy › Microphone, then try again.'));
+  else if(on)push(msgView('Clap to Play','Clap twice, quickly, while the app is open to play your most-played songs. Works best with headphones or quiet music.'));
+}
+setTimeout(()=>{if(nstoreH()&&settings.clap==='On')nstore('clap',{}).catch(()=>{})},1500);
 async function toggleShakeShuffle(){
   if(settings.shakeShuffle==='On'){settings.shakeShuffle='Off';saveSettings();stopShakeListening();return render()}
   if(nativeShake()||!needsMotionAsk())return shakeOn();

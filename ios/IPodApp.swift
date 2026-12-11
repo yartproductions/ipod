@@ -10,7 +10,8 @@ struct IPodApp: App {
         // Playback category so local music keeps playing with the silent switch on, and
         // (together with UIBackgroundModes = audio) can continue when the screen locks.
         // Background playback inside WKWebView still has to be confirmed on a physical iPhone.
-        IPodCrashLog.shared.install()   // crash reports go to Documents/Crash Reports (visible in Finder)
+        IPodCrashLog.shared.install()
+        _ = IPodClap.shared   // crash reports go to Documents/Crash Reports (visible in Finder)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         IPodAlarm.shared.install()   // wake-up alarm notifications start the music

@@ -191,6 +191,10 @@ struct IPodWebView: UIViewRepresentable {
                 case "torboxKey":
                     if let k = b["set"] as? String { IPodSecrets.set(IPodTorBox.keyName, k.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     reply(IPodTorBox.hasKey, nil)
+                case "clap":
+                    IPodClap.shared.onDoubleClap = { [weak self] in
+                        self?.deviceWebView?.evaluateJavaScript("window.ipodClap && window.ipodClap()", completionHandler: nil) }
+                    if let on = b["on"] as? Bool { IPodClap.shared.set(on) { reply($0, nil) } } else { reply(IPodClap.shared.enabled, nil) }
                 case "lockArt":
                     if let st = b["style"] as? String, ["vinyl", "pan", "living"].contains(st) {
                         UserDefaults.standard.set(st, forKey: "ipod.lockArt"); IPodPlayer.shared.lockArtChanged()
