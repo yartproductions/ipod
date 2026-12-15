@@ -11,5 +11,6 @@ with sync_playwright() as p:
     pg.goto(url);pg.wait_for_timeout(1200)
     pg.set_input_files('#file',[str(C.FIX/'song1.mp3')]);pg.wait_for_timeout(3000)
     pg.evaluate("window.ipodOpenArtist(window.ipodSmart.songs()[0].artist||'Unknown Artist')");pg.wait_for_timeout(2500)
-    for k in ['down','down','down','down']: C.key(pg,'ArrowDown',wait=150)
+    pg.evaluate("(()=>{const v=window.__apv||null})()")
+    for k in range(5): C.key(pg,"ArrowDown",wait=150)
     pg.screenshot(path='/tmp/artist_page.png');print(pg.evaluate("document.querySelector('.ap')?.innerText.slice(0,200)"));print(errs[:3])

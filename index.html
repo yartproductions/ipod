@@ -1231,19 +1231,19 @@ html.glare-on .glare{opacity:1}
 
 /* Artist page: big fading photo, actions, rows of covers you browse with the wheel */
 .ap{position:relative;min-height:100%;background:linear-gradient(180deg,#f6f7f9 0,#f6f7f9 150px,var(--apt) 300px);overflow:hidden}
-.ap .ph{position:absolute;inset:0 0 auto 0;height:210px;background:#555 center/cover no-repeat;-webkit-mask-image:radial-gradient(ellipse 90% 85% at 60% 38%,#000 45%,transparent 88%);mask-image:radial-gradient(ellipse 90% 85% at 60% 38%,#000 45%,transparent 88%)}
-.ap .in{position:relative;padding:104px 8px 10px;display:flex;flex-direction:column;gap:6px}
-.ap .nm{color:#fff;text-shadow:0 1px 5px rgba(0,0,0,.7)}.ap .nm b{display:block;font-size:22px;line-height:1.05}.ap .nm span{font-size:10px}
-.ap .acts{display:flex;gap:6px}.ap .act{flex:1;height:26px;border-radius:13px;border:1px solid var(--apc);background:rgba(255,255,255,.88);color:#1d1f23;font-size:11px;font-weight:700;line-height:24px;text-align:center}
-.ap .act.main{background:var(--apc);color:#fff;border-color:transparent}.ap .act.on{outline:2px solid #1d1f23;outline-offset:1px}
+.ap .apph{position:absolute;inset:0 0 auto 0;height:210px;background:#555 center/cover no-repeat;-webkit-mask-image:radial-gradient(ellipse 90% 85% at 60% 38%,#000 45%,transparent 88%);mask-image:radial-gradient(ellipse 90% 85% at 60% 38%,#000 45%,transparent 88%)}
+.ap .apin{position:relative;padding:104px 8px 10px;display:flex;flex-direction:column;gap:6px}
+.ap .apnm{color:#fff;text-shadow:0 1px 5px rgba(0,0,0,.7)}.ap .apnm b{display:block;font-size:22px;line-height:1.05}.ap .apnm span{font-size:10px}
+.ap .apacts{display:flex;gap:6px}.ap .apact{flex:1;height:26px;border-radius:13px;border:1px solid var(--apc);background:rgba(255,255,255,.88);color:#1d1f23;font-size:11px;font-weight:700;line-height:24px;text-align:center}
+.ap .apact.main{background:var(--apc);color:#fff;border-color:transparent}.ap .apact.on{outline:2px solid #1d1f23;outline-offset:1px}
 .ap h5{margin:6px 0 0;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#3b2f35}
-.ap .row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
-.ap .t{min-width:0;display:flex;flex-direction:column;gap:2px}.ap .c{aspect-ratio:1;border-radius:5px;background:#aaa center/cover;box-shadow:0 2px 5px rgba(0,0,0,.25);position:relative;transition:transform .15s}
-.ap .t.round .c{border-radius:50%}.ap .t.round .l{text-align:center}
-.ap .t.on .c{outline:2px solid var(--apc);outline-offset:2px;transform:scale(1.06)}
-.ap .c i{position:absolute;right:3px;bottom:2px;font-style:normal;font-size:10px;font-weight:700;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8)}
-.ap .l{font-size:9px;font-weight:600;color:#1d1f23;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ap .note{font-size:10px;color:#555}
+.ap .aprow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.ap .apt{min-width:0;display:flex;flex-direction:column;gap:2px}.ap .apc{aspect-ratio:1;border-radius:5px;background:#aaa center/cover;box-shadow:0 2px 5px rgba(0,0,0,.25);position:relative;transition:transform .15s}
+.ap .apt.round .apc{border-radius:50%}.ap .apt.round .apl{text-align:center}
+.ap .apt.on .apc{outline:2px solid var(--apc);outline-offset:2px;transform:scale(1.06)}
+.ap .apc i{position:absolute;right:3px;bottom:2px;font-style:normal;font-size:10px;font-weight:700;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8)}
+.ap .apl{font-size:9px;font-weight:600;color:#1d1f23;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ap .apnote{font-size:10px;color:#555}
 </style>
 </head>
 <body>
@@ -4144,20 +4144,20 @@ function artistPageView(name){
     render(body){
       const it=v.items(),info=v.info,col=info?.color||'#777',m=mine();
       const actLabel={play:'▶ Play',shuffle:'Shuffle',follow:followed.has(name)?'✓ Following':'Follow'};
-      let h=`<div class="ap" style="--apc:${esc(col)};--apt:${esc(col)}33"><div class="ph" style="background-image:${info?.photo?`url(&quot;${esc(info.photo)}&quot;)`:`linear-gradient(135deg,${esc(col)},#222)`}"></div><div class="in">
-        <div class="nm"><b>${esc(name)}</b><span>${esc([info?.line,m.length?m.length+' in your library':''].filter(Boolean).join(' · ')||(info?'':'Loading…'))}</span></div><div class="acts">`;
-      it.filter(x=>x.kind==='act').forEach((x,k)=>{h+=`<div class="act${k===0?' main':''}${it.indexOf(x)===v.i?' on':''}" data-i="${it.indexOf(x)}">${actLabel[x.id]}</div>`});
+      let h=`<div class="ap" style="--apc:${esc(col)};--apt:${esc(col)}33"><div class="apph" style="background-image:${info?.photo?`url(&quot;${esc(info.photo)}&quot;)`:`linear-gradient(135deg,${esc(col)},#222)`}"></div><div class="apin">
+        <div class="apnm"><b>${esc(name)}</b><span>${esc([info?.line,m.length?m.length+' in your library':''].filter(Boolean).join(' · ')||(info?'':'Loading…'))}</span></div><div class="apacts">`;
+      it.filter(x=>x.kind==='act').forEach((x,k)=>{h+=`<div class="apact${k===0?' main':''}${it.indexOf(x)===v.i?' on':''}" data-i="${it.indexOf(x)}">${actLabel[x.id]}</div>`});
       h+='</div>';let sec='';
       it.forEach((x,k)=>{if(x.kind==='act')return;
-        if(x.sec!==sec){if(sec)h+='</div>';sec=x.sec;h+=`<h5>${esc(sec)}</h5><div class="row">`}
+        if(x.sec!==sec){if(sec)h+='</div>';sec=x.sec;h+=`<h5>${esc(sec)}</h5><div class="aprow">`}
         const badge=x.kind==='mine'?'♪':x.kind==='sug'?(x.got?'✓':'+'):'';
-        h+=`<div class="t${x.kind==='artist'?' round':''}${k===v.i?' on':''}" data-i="${k}"><div class="c" style="background-image:url(&quot;${esc(x.art)}&quot;)">${badge?`<i>${badge}</i>`:''}</div><div class="l">${esc(x.title)}</div></div>`});
+        h+=`<div class="apt${x.kind==='artist'?' round':''}${k===v.i?' on':''}" data-i="${k}"><div class="apc" style="background-image:url(&quot;${esc(x.art)}&quot;)">${badge?`<i>${badge}</i>`:''}</div><div class="apl">${esc(x.title)}</div></div>`});
       if(sec)h+='</div>';
-      if(info&&!settings.ytKey)h+='<div class="note">Add a YouTube key to see suggested songs.</div>';
-      if(info&&!String(settings.lastfmKey||'').trim())h+='<div class="note">Add a Last.fm key (Artwork Tools) for albums and similar artists.</div>';
+      if(info&&!settings.ytKey)h+='<div class="apnote">Add a YouTube key to see suggested songs.</div>';
+      if(info&&!String(settings.lastfmKey||'').trim())h+='<div class="apnote">Add a Last.fm key (Artwork Tools) for albums and similar artists.</div>';
       body.innerHTML=h+'</div></div>';
       body.querySelectorAll('[data-i]').forEach(el=>el.onclick=()=>{const k=+el.dataset.i;if(v.i===k)v.act(k);else{v.i=k;click();render()}});
-      const on=body.querySelector('.on');if(on)on.scrollIntoView({block:'nearest'});else if(v.i<0)body.scrollTop=0;
+      const on=body.querySelector('.apt.on');if(on&&v.items()[v.i]?.kind!=='act')on.scrollIntoView({block:'nearest'});else body.scrollTop=0;
     },
     act(k){const it=v.items(),x=it[k];if(!x)return;const m=mine();
       if(x.kind==='act'){
