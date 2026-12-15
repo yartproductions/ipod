@@ -1268,6 +1268,10 @@ html.glare-on .glare{opacity:1}
 .anp .cv.pop{animation:cvpop .42s cubic-bezier(.2,.9,.3,1.3)}@keyframes cvpop{0%{transform:scale(.94)}55%{transform:scale(1.09) translateY(-3px)}100%{transform:none}}
 .anp .dn .pl,.anp .mo .c{transition:outline-color .2s,transform .2s}.anp .mo.sel .c{transform:scale(1.06)}
 .anp.min .fl{height:100%}.anp.min{--cs:138px}.anp.min .cv.side{opacity:0!important}
+.selglide{position:absolute;left:0;right:0;z-index:0;pointer-events:none;background:linear-gradient(#5fb4f8,#2b7fde 55%,#1f6ccb)}
+.modern .selglide{background:rgba(255,255,255,.14)}.modern.lightui .selglide{background:rgba(17,24,39,.08)}
+.list.gliding .row.sel{background:transparent}.list .row{position:relative;z-index:1}
+.row.sel.tap{animation:rowtap .18s ease-out}@keyframes rowtap{50%{transform:scale(.97)}}
 </style>
 </head>
 <body>
@@ -4366,6 +4370,20 @@ async function coverPump(){if(coverBusy)return;coverBusy=true;
     if(sg.artUrl&&(top()?.type==='list'))render();
     await new Promise(r=>setTimeout(r,250))}}
   finally{coverBusy=false}}
+
+/* Fluid lists: the highlight glides between rows, and the list rolls when it scrolls, instead of jumping */
+function fluidList(v){
+  const list=body.querySelector('.list'),sel=list&&list.querySelector('.row.sel');
+  const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ps=v._ps,pscr=v._pscr;v._ps=v.sel;v._pscr=v.scroll;
+  if(!sel||reduce||ps==null||ps===v.sel||!sel.animate)return;
+  const h=sel.offsetHeight||27,dScroll=v.scroll-pscr;
+  if(dScroll){list.querySelectorAll('.row').forEach(r=>r.animate([{transform:`translateY(${dScroll*h}px)`},{transform:'none'}],{duration:150,easing:'cubic-bezier(.2,.8,.2,1)'}));return}
+  const glide=document.createElement('div');glide.className='selglide';glide.style.top=sel.offsetTop+'px';glide.style.height=h+'px';
+  list.insertBefore(glide,list.firstChild);list.classList.add('gliding');
+  const a=glide.animate([{transform:`translateY(${(ps-v.sel)*h}px)`},{transform:'none'}],{duration:150,easing:'cubic-bezier(.2,.8,.2,1)'});
+  a.onfinish=a.oncancel=()=>{glide.remove();list.classList.remove('gliding')};
+}
 /* ---------- What's New: a short tour of the latest features, plus NEW tags until you open them ---------- */
 const TOUR_VERSION=2;
 // menu label -> shown with a NEW tag until you open it once
@@ -5062,7 +5080,7 @@ for(const event of ['pause','waiting','ended']){
 }
 document.addEventListener('visibilitychange',updateAmbientArtwork);
 let shownNowTrack=null,vinylStartedAt=0;
-const NAV_EASE='cubic-bezier(.25,.8,.25,1)',NAV_MS=280;
+const NAV_EASE='cubic-bezier(.2,.85,.25,1)',NAV_MS=320;
 function render(){
   updateAmbientArtwork();
   const dir=navDir;navDir=0;
@@ -5094,10 +5112,19 @@ function render(){
   }
   if(!ghost)return;
   const w=screenEl.clientWidth||270;
-  body.after(ghost);
-  const out=ghost.animate([{transform:'translateX(0)'},{transform:`translateX(${-dir*w}px)`}],{duration:NAV_MS,easing:NAV_EASE});
+  if(dir>0)body.before(ghost);else body.after(ghost);
+  // depth: the screen you leave drifts a third of the way and dims, the new one slides over it (reversed going back)
+  const fwd=dir>0;ghost.style.zIndex=fwd?'auto':2;
+  const out=ghost.animate(fwd?[{transform:'translateX(0)',filter:'brightness(1)'},{transform:`translateX(${-w*.3}px)`,filter:'brightness(.7)'}]
+    :[{transform:'translateX(0)',boxShadow:'-8px 0 18px rgba(0,0,0,.25)'},{transform:`translateX(${w}px)`,boxShadow:'-8px 0 18px rgba(0,0,0,0)'}],{duration:NAV_MS,easing:NAV_EASE});
   out.onfinish=out.oncancel=()=>ghost.remove();
-  for(const el of body.children)el.animate([{transform:`translateX(${dir*w}px)`},{transform:'translateX(0)'}],{duration:NAV_MS,easing:NAV_EASE});
+  let bgc='';for(let e=screenEl;e&&!bgc;e=e.parentElement){const c=getComputedStyle(e).backgroundColor;if(c&&c!=='rgba(0, 0, 0, 0)'&&c!=='transparent')bgc=c}
+  const paint=el=>{if(!el.style.background){el.style.background=bgc||'#fff';el.dataset.navbg=1}};
+  if(fwd)for(const el of body.children)paint(el);else paint(ghost);
+  setTimeout(()=>body.querySelectorAll('[data-navbg]').forEach(el=>{el.style.background='';delete el.dataset.navbg}),NAV_MS+40);
+  for(const el of body.children)el.animate(fwd?[{transform:`translateX(${w}px)`,boxShadow:'-8px 0 18px rgba(0,0,0,.25)'},{transform:'translateX(0)',boxShadow:'-8px 0 18px rgba(0,0,0,0)'}]
+    :[{transform:`translateX(${-w*.3}px)`,filter:'brightness(.7)'},{transform:'translateX(0)',filter:'brightness(1)'}],{duration:NAV_MS,easing:NAV_EASE});
+  if(fwd)body.querySelectorAll('.row').forEach((r,i)=>r.animate([{opacity:0,transform:'translateX(10px)'},{opacity:1,transform:'none'}],{duration:220,delay:60+i*22,easing:'ease-out',fill:'backwards'}));
   $('#htitle')?.animate([{opacity:0,transform:`translateX(${dir*14}px)`},{opacity:1,transform:'translateX(0)'}],{duration:NAV_MS,easing:NAV_EASE});
 }
 function renderView(){
@@ -5140,6 +5167,7 @@ function renderView(){
     if(sbw){const hh=190,th=Math.max(14,hh*VIS/it.length),ty=(hh-th)*v.scroll/(it.length-VIS);h+=`<div class="sb"><i style="top:${ty}px;height:${th}px"></i></div>`}
     body.innerHTML=h+'</div>';
     marquee();
+    fluidList(v);
   }else if(v.type==='map'){
     renderMap(v);
   }else if(v.type==='covers'){
@@ -6799,6 +6827,7 @@ function press(btn){
   else if(btn==='play'){playPause();if(v.type==='video')flashVo()}
   else if(btn==='select'){
     if(v.type==='music-home'){const x=v.choices[v.sel];if(x&&x.action)x.action()}
+    if(v.type==='list'){const r=body.querySelector('.row.sel');if(r){r.classList.remove('tap');void r.offsetWidth;r.classList.add('tap')}}
     if(v.type==='list'||v.type==='covers'||v.type==='map'){const x=itemsOf(v)[v.sel];if(x)seenNew(x.label);if(x&&x.action)x.action()}
     else if(v.type==='msg')pop();
     else if(v.type==='flow')selectFlow(v);
