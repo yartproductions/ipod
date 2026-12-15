@@ -2341,7 +2341,9 @@ function musicRootMenu(){return list('Music',()=>[
   {label:'Offline Music',icon:'library',action:go(musicMenu),chev:1},
   {label:'Music Home',icon:'music',action:go(musicHome),chev:1},
   {label:'Shuffle Songs',icon:'shuffle',action:()=>shuffleAll()},
+  {label:'Recently Added',icon:'library',chev:1,action:go(recentMenu)},
   {label:'Moods',icon:'music',chev:1,action:go(moodsMenu)},
+  {label:'Playlist Builder',icon:'playlist',chev:1,action:go(builderMenu)},
   {label:'Replay',icon:'album',chev:1,action:go(wrappedMenu)},
   {label:'DJ Mode',icon:'shuffle',chev:1,action:go(djMenu)},
   {label:'Playlists',icon:'playlist',chev:1,action:go(musicPlaylistsMenu)},
@@ -2352,6 +2354,7 @@ function musicRootMenu(){return list('Music',()=>[
 ])}
 // Music's grouped submenus
 function musicPlaylistsMenu(){return list('Playlists',()=>[
+  {label:'Your Mixes',icon:'playlist',val:mixes.length?String(mixes.length):'',chev:1,action:go(mixesMenu)},
   {label:'Smart Playlists',icon:'music',chev:1,action:go(smartMenu)},
   {label:'Sessions',icon:'clock',chev:1,action:go(sessionsMenu)},
 ])}
@@ -4184,6 +4187,76 @@ document.addEventListener('click',e=>{
   e.preventDefault();e.stopPropagation();window.ipodOpenArtist(c.artist);
 },true);
 window.ipodOpenArtist=name=>{if(name)push(artistPageView(String(name).replace(/\s*-\s*topic$/i,'')))};
+
+/* ---------- Recently Added ---------- */
+function recentMenu(){return list('Recently Added',()=>{
+  const now=Date.now(),live=liveSongs().filter(x=>addedAt(x)).sort((a,b)=>addedAt(b)-addedAt(a)).slice(0,100);
+  if(!live.length)return [{label:'Nothing added yet'}];
+  const when=t=>{const d=(now-t)/DAY;return d<1?'Today':d<2?'Yesterday':d<7?'This week':d<31?'This month':'Earlier'};
+  return [{label:'Play All',icon:'shuffle',action:()=>playList(live,0)},
+    ...live.map((x,i)=>({label:x.title,val:when(addedAt(x)),song:x,action:()=>playList(live,i)}))];
+})}
+/* ---------- Playlist Builder: pick how you feel, get a mix (and save it) ---------- */
+const FEELINGS={
+  'Freaky':{fast:.25,punch:.8,bright:.25,loud:.5,d:'Slow, heavy bass, late-night'},
+  'Romantic':{fast:.25,punch:.35,bright:.5,loud:.35,d:'Soft and warm'},
+  'In Love':{fast:.5,punch:.45,bright:.75,loud:.5,d:'Light, happy, butterflies'},
+  'Heartbroken':{fast:.15,punch:.2,bright:.3,loud:.25,d:'Slow and low'},
+  'Lonely Night':{fast:.3,punch:.4,bright:.2,loud:.3,d:'Dark and quiet'},
+  'In My Feelings':{fast:.35,punch:.5,bright:.35,loud:.4,d:'Moody, mid-tempo'},
+  'Nostalgic':{fast:.4,punch:.4,bright:.55,loud:.45,d:'Easy, familiar'},
+  'Lazy Sunday':{fast:.3,punch:.3,bright:.65,loud:.35,d:'Bright and slow'},
+  'Focused':{fast:.45,punch:.35,bright:.45,loud:.4,d:'Steady, nothing jumps out'},
+  'Night Drive':{fast:.55,punch:.65,bright:.35,loud:.55,d:'Smooth, dark, moving'},
+  'Main Character':{fast:.6,punch:.75,bright:.6,loud:.75,d:'Confident, big'},
+  'Euphoric':{fast:.75,punch:.6,bright:.85,loud:.7,d:'Bright and soaring'},
+  'Party':{fast:.8,punch:.8,bright:.7,loud:.85,d:'Loud, fast, fun'},
+  'Angry':{fast:.8,punch:.9,bright:.4,loud:.9,d:'Hard and loud'},
+};
+function songFeel(x){
+  const d=moodData[x.id];if(!d||d.fail||d.set||!(d.rms>0))return null;moodOf(x);
+  const pct=(arr,v)=>{if(!arr||arr.length<2)return .5;let lo=0,hi=arr.length;while(lo<hi){const m=(lo+hi)>>1;arr[m]<v?lo=m+1:hi=m}return lo/arr.length};
+  return {loud:pct(moodCache.rms,d.rms),bright:pct(moodCache.zcr,d.zcr),punch:pct(moodCache.punch,d.punch),fast:d.bpm?Math.min(1,Math.max(0,(d.bpm-75)/85)):.5};
+}
+function buildMix(names,count){
+  const pool=liveSongs().filter(x=>!isYT(x)).map(x=>({x,f:songFeel(x)})).filter(o=>o.f);
+  const lists=names.map(n=>{const t=FEELINGS[n];
+    return pool.map(o=>({x:o.x,d:Math.hypot(o.f.fast-t.fast,o.f.punch-t.punch,o.f.bright-t.bright,o.f.loud-t.loud)+Math.random()*.08}))
+      .sort((a,b)=>a.d-b.d).slice(0,Math.max(count,20)).map(o=>o.x)});
+  const out=[],seen=new Set();
+  for(let k=0;out.length<count&&k<count*2;k++){const l=lists[k%lists.length],x=l[Math.floor(k/lists.length)];if(x&&!seen.has(x.id)){seen.add(x.id);out.push(x)}}
+  return out;
+}
+var mixes=ls.get('ipod.mixes',[]);
+const saveMixes=()=>ls.set('ipod.mixes',mixes);
+const builder={picked:new Set(),count:30};
+function builderMenu(){
+  if(!moodState.running)setTimeout(runMoodScan,0);
+  return list('Playlist Builder',()=>{
+    const measured=liveSongs().filter(x=>songFeel(x)).length;
+    return [
+      {label:builder.picked.size?'Build: '+[...builder.picked].join(' + '):'Pick how you feel ↓',chev:builder.picked.size?1:0,action:()=>{
+        if(!builder.picked.size)return;const names=[...builder.picked],mix=buildMix(names,builder.count);
+        if(!mix.length){push(msgView('Playlist Builder',moodState.running?'Still listening to your songs. Try again in a minute.':'Add some music first.'));return}
+        push(mixPreview(names.join(' + '),mix,names))}},
+      {label:'Length',val:builder.count+' songs',action:()=>{builder.count=builder.count>=60?15:builder.count+15;render()}},
+      ...Object.entries(FEELINGS).map(([n,t])=>({label:(builder.picked.has(n)?'✓ ':'')+n,val:t.d,action:()=>{builder.picked.has(n)?builder.picked.delete(n):builder.picked.add(n);render()}})),
+      ...(measured<liveSongs().length?[{label:`Listening… ${measured}/${liveSongs().length} songs ready`}]:[]),
+    ]});
+}
+function mixPreview(name,mix,feelings){return list(name,()=>[
+  {label:'▶ Play',action:()=>playList(mix,0)},
+  {label:'Shuffle',action:()=>playList(shuffled(mix),0)},
+  {label:'Save to Your Mixes',action:()=>{mixes.unshift({name,feelings,ids:mix.map(x=>x.id),at:Date.now()});mixes=mixes.slice(0,50);saveMixes();
+    try{setHdrTask('Saved: '+name,1,true)}catch(e){}pop()}},
+  {label:'Rebuild',action:()=>{const m=buildMix(feelings,mix.length);if(m.length){mix.splice(0,mix.length,...m);render()}}},
+  ...mix.map((x,i)=>({label:x.title,val:moodOf(x)||'',song:x,action:()=>playList(mix,i)})),
+])}
+function mixesMenu(){return list('Your Mixes',()=>mixes.length?mixes.map((m,k)=>({label:m.name,val:m.ids.length+' songs',chev:1,action:go(()=>{
+  const byId=new Map(liveSongs().map(x=>[x.id,x])),ss=m.ids.map(id=>byId.get(id)).filter(Boolean);
+  return list(m.name,()=>[{label:'▶ Play',action:()=>playList(ss,0)},{label:'Shuffle',action:()=>playList(shuffled(ss),0)},
+    {label:'Delete Mix',action:()=>{mixes.splice(mixes.indexOf(m),1);saveMixes();pop()}},
+    ...ss.map((x,i)=>({label:x.title,song:x,action:()=>playList(ss,i)}))])})})):[{label:'Build one in Music › Playlist Builder'}])}
 /* ---------- What's New: a short tour of the latest features, plus NEW tags until you open them ---------- */
 const TOUR_VERSION=2;
 // menu label -> shown with a NEW tag until you open it once
@@ -4949,6 +5022,7 @@ function renderView(){
     // Keep labels in one column: if any row in this list has an icon, every row gets the icon gutter.
     const gutter=settings.style==='Classic'&&it.some(x=>!x.thumb&&MENU_ICONS[x.icon||(x.song||x.ytid?'music':'')]);
     for(let i=v.scroll;i<Math.min(it.length,v.scroll+VIS);i++){const x=it[i],rp=sbw?'right:14px':'';
+      if(x.song&&!x.thumb&&settings.songCovers!=='Off'){try{x.thumb=artFor(x.song)}catch(e){}}
       const isCur=playing&&((x.song&&x.song.id===playing.id)||(x.ytid&&playing.id===x.ytid));
       const icon=classicRowIcon(x);
       h+=`<div class="row${i===v.sel?' sel':''}${x.thumb?' th':''}${icon||(gutter&&!x.thumb)?' has-icon':''}" style="${sbw?'padding-right:28px':''}">${x.thumb?`<span class="thumb${x.avatar?' av':''}" style="background-image:url(&quot;${esc(x.thumb)}&quot;)"></span>`:icon}<span class="lb"><span class="lt">${esc(x.label)}</span>${isNew(x.label)?'<i class="newtag">NEW</i>':''}</span>${
