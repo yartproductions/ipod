@@ -6511,7 +6511,9 @@ let lrclibNextAt=0,lrclibBackoffUntil=0,lrclibChain=Promise.resolve();
 function lyricNorm(x){return String(x||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/\b(official|music video|lyrics|visualizer|audio)\b/gi,'').replace(/[^a-z0-9]+/g,' ').trim()}
 function lrcLines(lrc){return String(lrc||'').split(/\r?\n/).map(line=>{const m=line.match(/^\[(\d{1,2}):(\d{2})(?:\.(\d+))?\](.*)$/);return m?{at:Number(m[1])*60+Number(m[2])+Number('0.'+(m[3]||'0')),text:m[4].trim()}:null}).filter(x=>x&&x.text)}
 function lyricMarkup(data){const lines=data?.lines||[];return lines.length?lines.map((x,i)=>`<div class="lrc-line" data-line="${i}">${esc(x.text)}</div>`).join(''):data?.text?esc(data.text):'<span class="lyric-placeholder">No lyrics found for this song.</span>'}
-function syncLyricLine(){const node=$('#np-lyric-lines');const s=cur();if(!node||!s?.onlineLyrics?.lines?.length)return;const ls=s.onlineLyrics.lines,t=curTime();let idx=-1;for(let i=0;i<ls.length;i++){if(ls[i].at<=t+.10)idx=i;else break}if(node.dataset.active===String(idx))return;node.dataset.active=String(idx);node.querySelector('.lrc-line.active')?.classList.remove('active');const active=node.querySelector('.lrc-line[data-line="'+idx+'"]');if(active){active.classList.add('active');node.scrollTop=Math.max(0,active.offsetTop-node.offsetTop-node.clientHeight*.38)}}
+function syncLyricLine(){const node=$('#np-lyric-lines');const s=cur();if(!node||!s?.onlineLyrics?.lines?.length)return;const ls=s.onlineLyrics.lines,t=curTime();let idx=-1;for(let i=0;i<ls.length;i++){if(ls[i].at<=t+.10)idx=i;else break}if(node.dataset.active===String(idx))return;node.dataset.active=String(idx);node.querySelector('.lrc-line.active')?.classList.remove('active');const active=node.querySelector('.lrc-line[data-line="'+idx+'"]');if(active){active.classList.add('active');const ar=active.getBoundingClientRect(),nr=node.getBoundingClientRect();
+    const to=Math.max(0,node.scrollTop+(ar.top-nr.top)+ar.height/2-node.clientHeight*.42);
+    try{node.scrollTo({top:to,behavior:'smooth'})}catch(e){node.scrollTop=to}}}
 function lrclibRequest(url){
   const job=lrclibChain.catch(()=>{}).then(async()=>{
     const delay=Math.max(0,lrclibNextAt-Date.now(),lrclibBackoffUntil-Date.now());
@@ -6651,7 +6653,8 @@ function syncLyricsView(v,force){
   if(!force&&v.active===idx)return;v.active=idx;
   node.querySelectorAll('.lrc-line').forEach((el,i)=>{el.classList.toggle('active',i===idx);el.classList.toggle('past',i<idx)});
   const a=node.querySelector(`.lrc-line[data-line="${idx}"]`);
-  const y=a?Math.max(0,a.offsetTop-node.clientHeight*.4+a.offsetHeight/2):0;
+  const box=$('#lyr'),view=box?box.clientHeight:200,maxY=Math.max(0,node.scrollHeight-view);
+  const y=a?Math.min(maxY,Math.max(0,a.offsetTop+a.offsetHeight/2-view*.42)):0;
   node.style.transform=`translateY(${-y}px)`;v.off=y;
 }
 function renderLyrics(v){
