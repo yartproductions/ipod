@@ -63,11 +63,19 @@ MOVED = {'Offline Music': 'Music', 'Music Home': 'Music', 'Shuffle Songs': 'Musi
 # Music's grouped submenus
 MUSIC_SUB = {'Smart Playlists': 'Playlists', 'Sessions': 'Playlists', 'Listen Together': 'Together', 'Shared Playlists': 'Together',
              'iPod Wrapped': 'Your Story', 'Song Memories': 'Your Story', 'Sleep Timer': 'Sleep & Wake', 'Wake-Up Alarm': 'Sleep & Wake'}
+IN_MORE = {'Flows', 'Library', 'Games', 'Clock', 'YouTube → Save MP3', 'Add Music from YouTube'}
+SETTING_GROUP_NAMES = {'Look', 'Playback', 'Wheel & Touch', 'Library & Artwork', 'Connections', 'About & Help', 'All Settings'}
 def choose(pg, label):
+    if label == 'YouTube → Save MP3': label = 'Add Music from YouTube'
     if pg.text_content('#htitle') == 'Music' and label in MUSIC_SUB: _choose(pg, MUSIC_SUB[label])
     if pg.text_content('#htitle') == 'iPod' and label in MOVED and label not in pg.inner_text('#body'):
-        parent = MOVED[label]; _choose(pg, parent)
+        parent = MOVED[label]
+        if parent in IN_MORE: _choose(pg, 'More')
+        if parent == 'Settings' and label == 'Clock': _choose(pg, 'More'); _choose(pg, 'Clock'); return
+        _choose(pg, parent)
         if label == 'Extras': return
+    if pg.text_content('#htitle') == 'iPod' and label in IN_MORE: _choose(pg, 'More')
+    if pg.text_content('#htitle') == 'Settings' and label not in SETTING_GROUP_NAMES: _choose(pg, 'All Settings')
     _choose(pg, label)
 def _choose(pg, label):
     for attempt in range(3):
