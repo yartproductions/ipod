@@ -1249,15 +1249,15 @@ html.glare-on .glare{opacity:1}
 /* Now Playing "Artist" / "Minimal": cover flow over a softly blurred copy of the cover */
 .anp{position:absolute;inset:0;overflow:hidden;background:#f6f7f9}
 .anp .sl{position:absolute;left:0;right:0;top:0;transition:top .25s}
-.anp .fl{position:relative;height:var(--flh,188px);overflow:hidden;background:#14161a}
+.anp .fl{position:relative;height:var(--flh,172px);overflow:hidden;background:#14161a}
 .anp .fbg{position:absolute;inset:-12px;background:center/cover;filter:blur(6px) brightness(.62) saturate(1.15);transition:background-image .4s}
 .anp .fsh{position:absolute;inset:0;background:radial-gradient(ellipse 55% 45% at 50% 33%,var(--ac,#777)55,transparent 75%),linear-gradient(180deg,transparent 55%,rgba(0,0,0,.5))}
-.anp .cv{position:absolute;top:10px;left:50%;width:var(--cs,104px);height:var(--cs,104px);margin-left:calc(var(--cs,104px)/-2);border-radius:3px;background:#555 center/cover;box-shadow:0 8px 20px rgba(0,0,0,.5);transition:all .3s;-webkit-box-reflect:below 2px linear-gradient(transparent 60%,rgba(255,255,255,.25))}
-.anp .mt{position:absolute;left:8px;right:8px;bottom:22px;text-align:center;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.7)}
+.anp .cv{position:absolute;top:10px;left:50%;width:var(--cs,98px);height:var(--cs,98px);margin-left:calc(var(--cs,98px)/-2);border-radius:3px;background:#555 center/cover;box-shadow:0 8px 20px rgba(0,0,0,.5);transition:transform .38s cubic-bezier(.22,.9,.3,1.15),left .38s cubic-bezier(.22,.9,.3,1),opacity .3s,filter .3s;will-change:transform,left;-webkit-box-reflect:below 2px linear-gradient(transparent 60%,rgba(255,255,255,.25))}
+.anp .mt{position:absolute;left:8px;right:8px;bottom:20px;transition:opacity .15s;text-align:center;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.7)}
 .anp .mt b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.anp .mt .a{font-size:10px;font-weight:600;cursor:pointer}
 .anp .pg{position:absolute;left:8px;right:8px;bottom:6px;display:flex;align-items:center;gap:5px;font-size:8px;font-weight:600;color:#fff}
 .anp #bar{flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.35);overflow:hidden;position:relative}.anp #bar.scrub{height:7px}
-.anp #prog{display:block;height:100%;width:0;background:var(--ac,#fff)}
+.anp #prog{display:block;height:100%;width:0;background:#fff;box-shadow:0 0 6px rgba(255,255,255,.6)}
 .anp .dn{padding:7px 7px 9px;display:flex;flex-direction:column;gap:6px;background:linear-gradient(180deg,#f6f7f9,var(--ac,#999)30)}
 .anp .pls{display:flex;gap:4px}.anp .pl{flex:1;height:22px;border-radius:11px;border:1px solid var(--ac,#999);background:rgba(255,255,255,.9);font-size:9px;font-weight:700;line-height:20px;text-align:center;color:#1d1f23}
 .anp .pl.on{background:var(--ac);color:#fff}.anp .pl.sel,.anp .mo.sel .c{outline:2px solid var(--ac);outline-offset:1px}
@@ -1265,6 +1265,8 @@ html.glare-on .glare{opacity:1}
 .anp .mr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.anp .mo{min-width:0}
 .anp .mo .c{aspect-ratio:1;border-radius:4px;background:#aaa center/cover;position:relative}.anp .mo .c i{position:absolute;right:2px;bottom:1px;font-style:normal;font-size:9px;color:#fff;text-shadow:0 1px 2px #000}
 .anp .mo .l{font-size:8px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#1d1f23}
+.anp .cv.pop{animation:cvpop .42s cubic-bezier(.2,.9,.3,1.3)}@keyframes cvpop{0%{transform:scale(.94)}55%{transform:scale(1.09) translateY(-3px)}100%{transform:none}}
+.anp .dn .pl,.anp .mo .c{transition:outline-color .2s,transform .2s}.anp .mo.sel .c{transform:scale(1.06)}
 .anp.min .fl{height:100%}.anp.min{--cs:138px}.anp.min .cv.side{opacity:0!important}
 </style>
 </head>
@@ -4289,11 +4291,11 @@ const npA={pos:null,t:null,
     const info=artistCache.get(s.artist);if(!info)artistInfo(s.artist).then(()=>{if(top()?.type==='now')render()});
     return mine},
   zones(){const n=queue.length;return this.min()?n:n+4+this.more().length},
-  reset(){clearTimeout(this.t);this.pos=null;render()},
+  reset(){clearTimeout(this.t);this.pos=null;if(!npLayout(qi,true))render()},
   wheel(dir){const n=this.zones(),p=this.pos??qi,np=Math.max(0,Math.min(n-1,p+dir));if(np===p)return;
     click();this.pos=np;clearTimeout(this.t);
-    if(np<queue.length&&np!==qi)this.t=setTimeout(()=>{if(this.pos!=null&&this.pos<queue.length){this.pos=null;if(top()?.type==='now')render()}},2500);
-    render()},
+    if(np<queue.length&&np!==qi)this.t=setTimeout(()=>{if(this.pos!=null&&this.pos<queue.length){this.pos=null;if(top()?.type==='now'&&!npLayout(qi,true))render()}},2500);
+    const c=np<queue.length?np:qi;if(!npLayout(c,np<queue.length))render()},
   select(){const s=cur(),p=this.pos??qi,n=queue.length;clearTimeout(this.t);
     if(p<n){if(p===qi){scrub=!scrub;this.pos=null;render()}else{this.pos=null;qi=p;load(true)}return}
     const k=p-n;
@@ -4303,13 +4305,33 @@ const npA={pos:null,t:null,
     if(k===3)return window.ipodOpenArtist(s.artist);
     const m=this.more()[k-4];if(m)playList([m.song,...this.more().filter(x=>x!==m).map(x=>x.song)],0);
   }};
+
+// Move the existing covers instead of redrawing, so every turn of the wheel slides and pops smoothly
+function npLayout(center,pop){
+  const np=$('#np');if(!np)return false;const n=queue.length,p=npA.pos??qi,min=npA.min();
+  let ok=true;const cvs=np.querySelectorAll('.cv');
+  if(![...cvs].some(c=>+c.dataset.k===center))ok=false;
+  cvs.forEach(c=>{const k=+c.dataset.k,d=k-center,ad=Math.abs(d);
+    c.style.left=d===0?'50%':`calc(50% + ${Math.sign(d)*(58+(ad-1)*24)}px)`;
+    c.style.transform=d===0?'none':`perspective(420px) rotateY(${d<0?52:-52}deg) scale(.82)`;
+    c.style.opacity=min&&d?0:ad>4?0:d?Math.max(.3,1-ad*.18):1;
+    c.style.filter=d?`brightness(${Math.max(.45,.85-ad*.1)})`:'none';
+    c.style.zIndex=20-ad;c.classList.toggle('side',!!d);
+    if(pop&&d===0){c.classList.remove('pop');void c.offsetWidth;c.classList.add('pop')}});
+  const shown=queue[center];
+  if(shown){const mt=np.querySelector('.mt');if(mt){mt.querySelector('b').textContent=shown.title;mt.querySelector('.a').textContent=(shown.artist||'')+' ›'}
+    const bg=np.querySelector('.fbg');if(bg)bg.style.backgroundImage=`url("${nowPlayingArt(shown)}")`;
+    const pg=np.querySelector('.pg');if(pg)pg.style.opacity=center!==qi?.35:1}
+  const sl=np.querySelector('.sl');if(sl)sl.style.top=(p<n?0:p<n+4?-96:-150)+'px';
+  np.querySelectorAll('.pl').forEach((el,k)=>el.classList.toggle('sel',p===n+k));
+  np.querySelectorAll('.mo').forEach((el,k)=>el.classList.toggle('sel',p===n+4+k));
+  return ok;
+}
 function renderNowArtist(){
   const s=cur(),art=nowPlayingArt(s),min=npA.min(),n=queue.length,p=npA.pos??qi,center=p<n?p:qi,shown=queue[center]||s;
   const peek=center!==qi;
   let flow='';
-  for(let k=Math.max(0,center-3);k<=Math.min(n-1,center+3);k++){const d=k-center,ad=Math.abs(d),x=queue[k];
-    const left=d===0?'50%':`calc(50% + ${Math.sign(d)*(54+(ad-1)*26)}px)`,tf=d===0?'none':`perspective(400px) rotateY(${d<0?58:-58}deg) scale(.84)`;
-    flow+=`<div class="cv${d?' side':''}" style="left:${left};transform:${tf};opacity:${d?Math.max(.25,1-ad*.22):1};z-index:${20-ad};background-image:url(&quot;${esc(nowPlayingArt(x))}&quot;)"></div>`}
+  for(let k=Math.max(0,qi-12);k<=Math.min(n-1,qi+12);k++)flow+=`<div class="cv" data-k="${k}" style="background-image:url(&quot;${esc(nowPlayingArt(queue[k]))}&quot;)"></div>`;
   const more=min?[]:npA.more(),sel=k=>p===n+k?' sel':'';
   const zoneTop=p<n?0:p<n+4?-96:-150;
   body.innerHTML=`<div class="anp${min?' min':''}" id="np"><div class="sl" style="top:${zoneTop}px"><div class="fl">
@@ -4320,6 +4342,7 @@ function renderNowArtist(){
     ${more.length?`<h6>More from ${esc(s.artist||'')}</h6><div class="mr">${more.map((m,k)=>`<div class="mo${sel(4+k)}"><div class="c" style="background-image:url(&quot;${esc(m.art)}&quot;)"><i>♪</i></div><div class="l">${esc(m.title)}</div></div>`).join('')}</div>`:''}</div>`}
   </div></div>`;
   const np=$('#np');artTone(art,t=>{if(np&&np.isConnected)np.style.setProperty('--ac',t.dark)});
+  npLayout(center,false);
   np.querySelectorAll('.pl').forEach((el,k)=>el.onclick=()=>{npA.pos=n+k;npA.select()});
   np.querySelectorAll('.mo').forEach((el,k)=>el.onclick=()=>{npA.pos=n+4+k;npA.select()});
   const a=np.querySelector('.mt .a');if(a)a.onclick=e=>{e.stopPropagation();window.ipodOpenArtist(shown.artist)};
@@ -4333,6 +4356,16 @@ const PACKS={
 };
 function packsMenu(){return list('Interface Pack',()=>Object.entries(PACKS).map(([name,pk])=>({label:(settings.pack===name?'✓ ':'')+name,val:pk.d,action:()=>{
   Object.assign(settings,pk.set);settings.pack=name;npA.pos=null;scrub=false;saveSettings();render();try{setHdrTask(name+' pack on',1,true)}catch(e){}}})))}
+
+/* Covers while browsing: a song shown in a list without real artwork gets looked up in the background, one at a time */
+const coverTried=new Set(),coverQ=[];let coverBusy=false;
+function coverWanted(song){if(!song||coverTried.has(song.id)||!navigator.onLine)return;coverTried.add(song.id);coverQ.push(song);coverPump()}
+async function coverPump(){if(coverBusy)return;coverBusy=true;
+  try{while(coverQ.length){const sg=coverQ.shift();
+    try{await repairSongArtwork(sg,{})}catch(e){}
+    if(sg.artUrl&&(top()?.type==='list'))render();
+    await new Promise(r=>setTimeout(r,250))}}
+  finally{coverBusy=false}}
 /* ---------- What's New: a short tour of the latest features, plus NEW tags until you open them ---------- */
 const TOUR_VERSION=2;
 // menu label -> shown with a NEW tag until you open it once
@@ -5099,6 +5132,7 @@ function renderView(){
     const gutter=settings.style==='Classic'&&it.some(x=>!x.thumb&&MENU_ICONS[x.icon||(x.song||x.ytid?'music':'')]);
     for(let i=v.scroll;i<Math.min(it.length,v.scroll+VIS);i++){const x=it[i],rp=sbw?'right:14px':'';
       if(x.song&&!x.thumb&&settings.songCovers!=='Off'){try{x.thumb=artFor(x.song)}catch(e){}}
+      if(x.song&&!x.song.artUrl&&settings.autoArt)coverWanted(x.song);
       const isCur=playing&&((x.song&&x.song.id===playing.id)||(x.ytid&&playing.id===x.ytid));
       const icon=classicRowIcon(x);
       h+=`<div class="row${i===v.sel?' sel':''}${x.thumb?' th':''}${icon||(gutter&&!x.thumb)?' has-icon':''}" style="${sbw?'padding-right:28px':''}">${x.thumb?`<span class="thumb${x.avatar?' av':''}" style="background-image:url(&quot;${esc(x.thumb)}&quot;)"></span>`:icon}<span class="lb"><span class="lt">${esc(x.label)}</span>${isNew(x.label)?'<i class="newtag">NEW</i>':''}</span>${
