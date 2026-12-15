@@ -1245,6 +1245,27 @@ html.glare-on .glare{opacity:1}
 .ap .apl{font-size:9px;font-weight:600;color:#1d1f23;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ap .apnote{font-size:10px;color:#555}
 #np .meta .a,#np .cap span{cursor:pointer;pointer-events:auto}
+
+/* Now Playing "Artist" / "Minimal": cover flow over a softly blurred copy of the cover */
+.anp{position:absolute;inset:0;overflow:hidden;background:#f6f7f9}
+.anp .sl{position:absolute;left:0;right:0;top:0;transition:top .25s}
+.anp .fl{position:relative;height:var(--flh,188px);overflow:hidden;background:#14161a}
+.anp .fbg{position:absolute;inset:-12px;background:center/cover;filter:blur(6px) brightness(.62) saturate(1.15);transition:background-image .4s}
+.anp .fsh{position:absolute;inset:0;background:radial-gradient(ellipse 55% 45% at 50% 33%,var(--ac,#777)55,transparent 75%),linear-gradient(180deg,transparent 55%,rgba(0,0,0,.5))}
+.anp .cv{position:absolute;top:10px;left:50%;width:var(--cs,104px);height:var(--cs,104px);margin-left:calc(var(--cs,104px)/-2);border-radius:3px;background:#555 center/cover;box-shadow:0 8px 20px rgba(0,0,0,.5);transition:all .3s;-webkit-box-reflect:below 2px linear-gradient(transparent 60%,rgba(255,255,255,.25))}
+.anp .mt{position:absolute;left:8px;right:8px;bottom:22px;text-align:center;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.7)}
+.anp .mt b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.anp .mt .a{font-size:10px;font-weight:600;cursor:pointer}
+.anp .pg{position:absolute;left:8px;right:8px;bottom:6px;display:flex;align-items:center;gap:5px;font-size:8px;font-weight:600;color:#fff}
+.anp #bar{flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.35);overflow:hidden;position:relative}.anp #bar.scrub{height:7px}
+.anp #prog{display:block;height:100%;width:0;background:var(--ac,#fff)}
+.anp .dn{padding:7px 7px 9px;display:flex;flex-direction:column;gap:6px;background:linear-gradient(180deg,#f6f7f9,var(--ac,#999)30)}
+.anp .pls{display:flex;gap:4px}.anp .pl{flex:1;height:22px;border-radius:11px;border:1px solid var(--ac,#999);background:rgba(255,255,255,.9);font-size:9px;font-weight:700;line-height:20px;text-align:center;color:#1d1f23}
+.anp .pl.on{background:var(--ac);color:#fff}.anp .pl.sel,.anp .mo.sel .c{outline:2px solid var(--ac);outline-offset:1px}
+.anp h6{margin:0;font-size:9px;text-transform:uppercase;letter-spacing:.05em;color:#3b2f35}
+.anp .mr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.anp .mo{min-width:0}
+.anp .mo .c{aspect-ratio:1;border-radius:4px;background:#aaa center/cover;position:relative}.anp .mo .c i{position:absolute;right:2px;bottom:1px;font-style:normal;font-size:9px;color:#fff;text-shadow:0 1px 2px #000}
+.anp .mo .l{font-size:8px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#1d1f23}
+.anp.min .fl{height:100%}.anp.min{--cs:138px}.anp.min .cv.side{opacity:0!important}
 </style>
 </head>
 <body>
@@ -2481,7 +2502,7 @@ function musicMenu(){return list('Local Music',[
   {label:'Add Music',icon:'plus',action:()=>$('#file').click(),chev:1}])}
 function artistsMenu(){
   const as=[...new Set(songs.map(s=>s.artist))].sort((a,b)=>a.localeCompare(b));
-  return list('Artists',as.map(a=>({label:a,chev:1,action:go(()=>artistPageView(a))})))}
+  return list('Artists',as.map(a=>({label:a,chev:1,action:go(()=>settings.artistPage==='Off'?(()=>{const ss=songs.filter(s=>s.artist===a);return new Set(ss.map(s=>s.album)).size>1?albumsMenu(ss,a,true):songsMenu(albumSort(ss),a)})():artistPageView(a))})))}
 function albumSort(ss){return ss.slice().sort((a,b)=>a.album.localeCompare(b.album)||a.track-b.track||a.title.localeCompare(b.title))}
 function albumsMenu(src,title,allOpt){
   const al=[...new Set(src.map(s=>s.album))].sort((a,b)=>a.localeCompare(b));
@@ -2611,7 +2632,8 @@ function settingsMenu(){
     {label:'Look & Feel',icon:'sparkle',chev:1,action:go(lookFeelMenu)},
     {label:'Fast Scroll',val:settings.accel?'On':'Off',action:tog('accel',[true,false])},
     {label:'Menu Style',val:settings.menuStyle,action:tog('menuStyle',['List','Flow'])},
-    {label:'Now Playing Style',val:settings.npStyle,action:tog('npStyle',['Standard','Flow'])},
+    {label:'Now Playing Style',val:settings.npStyle,action:tog('npStyle',['Standard','Flow','Artist','Minimal'])},
+    {label:'Interface Pack',val:settings.pack||'Custom',chev:1,action:go(packsMenu)},
     {label:'Auto Artwork',val:settings.autoArt?'On':'Off',action:tog('autoArt',[true,false])},
     {label:'Artwork Tools',icon:'picture',chev:1,action:go(artworkToolsMenu)},
     ...(settings.menuStyle==='List'?[{label:'Split Screen',val:settings.split,action:tog('split',['Album Art','Now Playing','Off'])}]:[]),
@@ -4257,6 +4279,60 @@ function mixesMenu(){return list('Your Mixes',()=>mixes.length?mixes.map((m,k)=>
   return list(m.name,()=>[{label:'▶ Play',action:()=>playList(ss,0)},{label:'Shuffle',action:()=>playList(shuffled(ss),0)},
     {label:'Delete Mix',action:()=>{mixes.splice(mixes.indexOf(m),1);saveMixes();pop()}},
     ...ss.map((x,i)=>({label:x.title,song:x,action:()=>playList(ss,i)}))])})})):[{label:'Build one in Music › Playlist Builder'}])}
+
+/* ---------- Now Playing "Artist" (cover flow + pills + more from the artist) and "Minimal" ---------- */
+const npA={pos:null,t:null,
+  on(){return settings.npStyle==='Artist'||settings.npStyle==='Minimal'},
+  min(){return settings.npStyle==='Minimal'},
+  more(){const s=cur();if(!s)return[];const a=String(s.artist||'').toLowerCase();
+    const mine=liveSongs().filter(x=>x.id!==s.id&&String(x.artist||'').toLowerCase()===a).slice(0,4).map(x=>({title:x.title,art:artFor(x),song:x}));
+    const info=artistCache.get(s.artist);if(!info)artistInfo(s.artist).then(()=>{if(top()?.type==='now')render()});
+    return mine},
+  zones(){const n=queue.length;return this.min()?n:n+4+this.more().length},
+  reset(){clearTimeout(this.t);this.pos=null;render()},
+  wheel(dir){const n=this.zones(),p=this.pos??qi,np=Math.max(0,Math.min(n-1,p+dir));if(np===p)return;
+    click();this.pos=np;clearTimeout(this.t);
+    if(np<queue.length&&np!==qi)this.t=setTimeout(()=>{if(this.pos!=null&&this.pos<queue.length){this.pos=null;if(top()?.type==='now')render()}},2500);
+    render()},
+  select(){const s=cur(),p=this.pos??qi,n=queue.length;clearTimeout(this.t);
+    if(p<n){if(p===qi){scrub=!scrub;this.pos=null;render()}else{this.pos=null;qi=p;load(true)}return}
+    const k=p-n;
+    if(k===0)return toggleFavorite(s).then(()=>render());
+    if(k===1)return openLyrics(s);
+    if(k===2)return window.ipodSongNotes?.open();
+    if(k===3)return window.ipodOpenArtist(s.artist);
+    const m=this.more()[k-4];if(m)playList([m.song,...this.more().filter(x=>x!==m).map(x=>x.song)],0);
+  }};
+function renderNowArtist(){
+  const s=cur(),art=nowPlayingArt(s),min=npA.min(),n=queue.length,p=npA.pos??qi,center=p<n?p:qi,shown=queue[center]||s;
+  const peek=center!==qi;
+  let flow='';
+  for(let k=Math.max(0,center-3);k<=Math.min(n-1,center+3);k++){const d=k-center,ad=Math.abs(d),x=queue[k];
+    const left=d===0?'50%':`calc(50% + ${Math.sign(d)*(54+(ad-1)*26)}px)`,tf=d===0?'none':`perspective(400px) rotateY(${d<0?58:-58}deg) scale(.84)`;
+    flow+=`<div class="cv${d?' side':''}" style="left:${left};transform:${tf};opacity:${d?Math.max(.25,1-ad*.22):1};z-index:${20-ad};background-image:url(&quot;${esc(nowPlayingArt(x))}&quot;)"></div>`}
+  const more=min?[]:npA.more(),sel=k=>p===n+k?' sel':'';
+  const zoneTop=p<n?0:p<n+4?-96:-150;
+  body.innerHTML=`<div class="anp${min?' min':''}" id="np"><div class="sl" style="top:${zoneTop}px"><div class="fl">
+    <div class="fbg" style="background-image:url(&quot;${esc(nowPlayingArt(shown))}&quot;)"></div><div class="fsh"></div>${flow}
+    <div class="mt"><b>${esc(shown.title)}</b><span class="a">${esc(shown.artist||'')} ›</span></div>
+    <div class="pg" style="opacity:${peek?.35:1}"><span id="el">0:00</span><div id="bar" class="${scrub?'scrub':''}"><i id="prog"></i></div><span id="rem">-0:00</span></div></div>
+    ${min?'':`<div class="dn"><div class="pls"><div class="pl${s.favorite?' on':''}${sel(0)}">${s.favorite?'♥ Loved':'♡ Love'}</div><div class="pl${sel(1)}">Lyrics</div><div class="pl${sel(2)}">Notes</div><div class="pl${sel(3)}">Artist</div></div>
+    ${more.length?`<h6>More from ${esc(s.artist||'')}</h6><div class="mr">${more.map((m,k)=>`<div class="mo${sel(4+k)}"><div class="c" style="background-image:url(&quot;${esc(m.art)}&quot;)"><i>♪</i></div><div class="l">${esc(m.title)}</div></div>`).join('')}</div>`:''}</div>`}
+  </div></div>`;
+  const np=$('#np');artTone(art,t=>{if(np&&np.isConnected)np.style.setProperty('--ac',t.dark)});
+  np.querySelectorAll('.pl').forEach((el,k)=>el.onclick=()=>{npA.pos=n+k;npA.select()});
+  np.querySelectorAll('.mo').forEach((el,k)=>el.onclick=()=>{npA.pos=n+4+k;npA.select()});
+  const a=np.querySelector('.mt .a');if(a)a.onclick=e=>{e.stopPropagation();window.ipodOpenArtist(shown.artist)};
+  lastArtId=s.id;tick();
+}
+/* ---------- Interface Packs: one pick sets the Now Playing style and the artist page look ---------- */
+const PACKS={
+  Modern:{d:'Cover Flow Now Playing, artist photo pages',set:{npStyle:'Artist',artistPage:'On'}},
+  Classic:{d:'The original iPod: small cover, plain lists',set:{npStyle:'Standard',artistPage:'Off'}},
+  Minimal:{d:'Just a big cover and the title',set:{npStyle:'Minimal',artistPage:'Off'}},
+};
+function packsMenu(){return list('Interface Pack',()=>Object.entries(PACKS).map(([name,pk])=>({label:(settings.pack===name?'✓ ':'')+name,val:pk.d,action:()=>{
+  Object.assign(settings,pk.set);settings.pack=name;npA.pos=null;scrub=false;saveSettings();render();try{setHdrTask(name+' pack on',1,true)}catch(e){}}})))}
 /* ---------- What's New: a short tour of the latest features, plus NEW tags until you open them ---------- */
 const TOUR_VERSION=2;
 // menu label -> shown with a NEW tag until you open it once
@@ -5061,6 +5137,8 @@ function renderView(){
     renderTimePick(v);
   }else if(v.type==='custom'){
     body.innerHTML='<div class="list chost"></div>';v.render(body.firstChild);   // add-on screens sit below the header, like menus
+  }else if(v.type==='now'&&(settings.npStyle==='Artist'||settings.npStyle==='Minimal')&&cur()){
+    renderNowArtist();
   }else if(v.type==='now'&&settings.npStyle==='Flow'&&cur()){
     renderNowFlow(changed?direction:0);
   }else if(v.type==='now'&&settings.style==='Modern'&&cur()){
@@ -6657,6 +6735,7 @@ function scroll(dir){
   else if(v.type==='flow'&&!v.opening){const n=v.albums.length,ns=Math.max(0,Math.min(n-1,v.sel+dir));if(ns!==v.sel){const was=v.sel;v.sel=ns;click();
     if(v._lo!=null&&((v.sel<v._lo+6&&v._lo>0)||(v.sel>v._hi-6&&v._hi<n-1)))renderFlow(v,was);else flowUpdate(v);updateFavoriteStar();if(v.recommendItems){recommendationArtPreview(v,v.sel);recommendationMaybeLoadMore(v)}}}
   else if(v.type==='lyrics'){const el=$('#lyr .in');if(!el)return;const max=Math.max(0,el.scrollHeight-150);const no=Math.max(0,Math.min(max,v.off+dir*22));if(no!==v.off){v.off=no;click();el.style.transform=`translateY(${-no}px)`}}
+  else if(v.type==='now'&&npA.on()&&!scrub){npA.wheel(dir)}
   else if(v.type==='now'&&ctl!=null){click();ctl=(ctl+dir+ACTS.length)%ACTS.length;applyCtlFocus()}
   else if(v.type==='now'||v.type==='video'){
     click();
@@ -6679,7 +6758,7 @@ function press(btn){
   click();
   if(btn==='select')triggerHaptic('confirm');
   const v=top();
-  if(btn==='menu'){if(v.type==='input')try{$('#inpt').blur()}catch(e){}if(v.type==='now'&&ctl!=null){ctl=null;applyCtlFocus()}else if(scrub){scrub=false;render()}else pop()}
+  if(btn==='menu'){if(v.type==='input')try{$('#inpt').blur()}catch(e){}if(v.type==='now'&&npA.on()&&!scrub&&npA.pos!=null){npA.reset()}else if(v.type==='now'&&ctl!=null){ctl=null;applyCtlFocus()}else if(scrub){scrub=false;render()}else pop()}
   else if(btn==='next')next(true);
   else if(btn==='prev')prev();
   else if(btn==='play'&&v.type==='flow'){if(v.recommendItems)playYT(v.recommendItems,v.sel);else if(v.songList)playList(v.songList,v.sel);else if(v.playlistCards)selectFlow(v);else if(v.albums[v.sel])playList(v.albums[v.sel].songs,0)}
@@ -6690,6 +6769,7 @@ function press(btn){
     else if(v.type==='msg')pop();
     else if(v.type==='flow')selectFlow(v);
     else if(v.type==='input')submitInput();
+    else if(v.type==='now'&&cur()&&npA.on()){npA.select()}
     else if(v.type==='now'&&cur()){
       // Double-tap (two presses within 300 ms) opens the song menu; a single press keeps its normal job.
       if(npTapTimer){clearTimeout(npTapTimer);npTapTimer=null;scrub=false;ctl=null;push(songOptions(cur()));return}
