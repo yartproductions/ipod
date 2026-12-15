@@ -115,6 +115,25 @@ struct IPodWebView: UIViewRepresentable {
             webView.reload()
         }
 
+        /// The page couldn't load (no internet, a blocked site, Screen Time limits…): say why and offer Retry instead of a white screen.
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { showLoadError(webView, error) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { showLoadError(webView, error) }
+        private func showLoadError(_ webView: WKWebView, _ error: Error) {
+            let e = error as NSError
+            if e.code == NSURLErrorCancelled { return }
+            IPodCrashLog.shared.log("PAGE LOAD FAILED: \(e.domain) \(e.code) \(e.localizedDescription)")
+            let why = e.localizedDescription.replacingOccurrences(of: "<", with: "&lt;")
+            let html = """
+            <html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+            body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#1b1d21;color:#eee;font:16px -apple-system,sans-serif;text-align:center}
+            div{padding:28px;max-width:320px}b{display:block;font-size:20px;margin-bottom:8px}small{display:block;opacity:.6;margin:10px 0 22px}
+            a{display:inline-block;padding:12px 28px;border-radius:22px;background:#2b7fde;color:#fff;text-decoration:none;font-weight:600}
+            </style></head><body><div><b>iPod couldn't load</b>\(why)<small>Check Wi-Fi or mobile data. If Screen Time limits websites on this phone, allow yartproductions.github.io. (\(e.code))</small>
+            <a href="\(homeURL.absoluteString)">Retry</a></div></body></html>
+            """
+            webView.loadHTMLString(html, baseURL: nil)
+        }
+
         static let handlerName = "ipodHaptics"
         static let batteryHandlerName = "ipodBattery"
         static let audioRouteHandlerName = "ipodAudioRoute"
@@ -284,9 +303,11 @@ struct IPodWebView: UIViewRepresentable {
         private let trustedScheme: String
         private let trustedHost: String
         private let trustedPort: Int
+        private let homeURL: URL
         private let player = HapticPlayer()
 
         init(trustedURL: URL) {
+            homeURL = trustedURL
             trustedScheme = (trustedURL.scheme ?? "https").lowercased()
             trustedHost = (trustedURL.host ?? "").lowercased()
             trustedPort = trustedURL.port ?? (trustedScheme == "https" ? 443 : 80)
