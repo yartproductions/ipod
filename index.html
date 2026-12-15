@@ -1276,6 +1276,7 @@ html.glare-on .glare{opacity:1}
 .lyr .lrcs .lrc-line{font-size:15px;font-weight:700;line-height:1.35;margin:0 0 9px;opacity:.38;transition:opacity .3s,transform .3s,color .3s;transform-origin:left center}
 .lyr .lrcs .lrc-line.past{opacity:.24}.lyr .lrcs .lrc-line.active{opacity:1;transform:scale(1.05)}
 .lyr .lyrsrc{position:absolute;right:8px;bottom:5px;font-size:9px;opacity:.55}
+.row .thumb.av{border-radius:50%;box-shadow:0 0 0 1.5px rgba(255,255,255,.9),0 1px 3px rgba(0,0,0,.3);background-color:#ccc}
 </style>
 </head>
 <body>
@@ -2512,7 +2513,7 @@ function musicMenu(){return list('Local Music',[
   {label:'Add Music',icon:'plus',action:()=>$('#file').click(),chev:1}])}
 function artistsMenu(){
   const as=[...new Set(songs.map(s=>s.artist))].sort((a,b)=>a.localeCompare(b));
-  return list('Artists',as.map(a=>({label:a,chev:1,action:go(()=>settings.artistPage==='Off'?(()=>{const ss=songs.filter(s=>s.artist===a);return new Set(ss.map(s=>s.album)).size>1?albumsMenu(ss,a,true):songsMenu(albumSort(ss),a)})():artistPageView(a))})))}
+  return list('Artists',()=>as.map(a=>({label:a,chev:1,thumb:artistPhoto(a),avatar:1,action:go(()=>settings.artistPage==='Off'?(()=>{const ss=songs.filter(s=>s.artist===a);return new Set(ss.map(s=>s.album)).size>1?albumsMenu(ss,a,true):songsMenu(albumSort(ss),a)})():artistPageView(a))})))}
 function albumSort(ss){return ss.slice().sort((a,b)=>a.album.localeCompare(b.album)||a.track-b.track||a.title.localeCompare(b.title))}
 function albumsMenu(src,title,allOpt){
   const al=[...new Set(src.map(s=>s.album))].sort((a,b)=>a.localeCompare(b));
@@ -4395,6 +4396,24 @@ function fluidList(v){
   const a=glide.animate([{transform:`translateY(${(ps-v.sel)*h}px)`},{transform:'none'}],{duration:150,easing:'cubic-bezier(.2,.8,.2,1)'});
   a.onfinish=a.oncancel=()=>{glide.remove();list.classList.remove('gliding')};
 }
+
+/* Artist photos for the Artists list: Wikipedia portrait, else their newest cover; remembered between launches */
+const artistPics=ls.get('ipod.artistPics',{}),picTried=new Set();let picBusy=false;const picQ=[];
+function artistPhoto(name){
+  const hit=artistPics[name];if(hit)return hit;
+  if(!picTried.has(name)&&navigator.onLine){picTried.add(name);picQ.push(name);picPump()}
+  const f=liveSongs().filter(x=>x.artist===name).sort((a,b)=>addedAt(b)-addedAt(a))[0];return f?artFor(f):genArt(name,name);
+}
+async function picPump(){if(picBusy)return;picBusy=true;
+  const W='https://en.wikipedia.org',j=u=>fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
+  try{while(picQ.length){const name=picQ.shift();
+    const hits=await j(W+'/w/rest.php/v1/search/page?limit=5&q='+encodeURIComponent(name+' musician'));
+    const page=(hits&&hits.pages||[]).find(p=>/sing|rapper|band|musician|music|producer|DJ|group|duo|composer/i.test(p.description||'')&&p.title.toLowerCase().includes(name.toLowerCase().split(/[ ,&]/)[0]));
+    const img=page&&page.thumbnail&&page.thumbnail.url;
+    if(img){const url=(img.startsWith('//')?'https:'+img:img).replace(/\/(\d+)px-/,'/240px-');artistPics[name]=url;ls.set('ipod.artistPics',artistPics);
+      const v=top();if(v&&v.title==='Artists')render()}
+    await new Promise(r=>setTimeout(r,150))}}
+  finally{picBusy=false}}
 /* ---------- What's New: a short tour of the latest features, plus NEW tags until you open them ---------- */
 const TOUR_VERSION=2;
 // menu label -> shown with a NEW tag until you open it once
