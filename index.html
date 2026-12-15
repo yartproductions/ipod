@@ -4329,7 +4329,7 @@ function npLayout(center,pop){
   const sl=np.querySelector('.sl');if(sl)sl.style.top=(p<n?0:p<n+4?-96:-150)+'px';
   np.querySelectorAll('.pl').forEach((el,k)=>el.classList.toggle('sel',p===n+k));
   np.querySelectorAll('.mo').forEach((el,k)=>el.classList.toggle('sel',p===n+4+k));
-  return ok;
+  npA.lastC=center;return ok;
 }
 function renderNowArtist(){
   const s=cur(),art=nowPlayingArt(s),min=npA.min(),n=queue.length,p=npA.pos??qi,center=p<n?p:qi,shown=queue[center]||s;
@@ -4346,7 +4346,14 @@ function renderNowArtist(){
     ${more.length?`<h6>More from ${esc(s.artist||'')}</h6><div class="mr">${more.map((m,k)=>`<div class="mo${sel(4+k)}"><div class="c" style="background-image:url(&quot;${esc(m.art)}&quot;)"><i>♪</i></div><div class="l">${esc(m.title)}</div></div>`).join('')}</div>`:''}</div>`}
   </div></div>`;
   const np=$('#np');artTone(art,t=>{if(np&&np.isConnected)np.style.setProperty('--ac',t.dark)});
-  npLayout(center,false);
+  // skipping: start the covers where the last song left them, then slide to the new one so the flow rolls over
+  const from=npA.lastC;npA.lastC=center;
+  if(from!=null&&from!==center&&Math.abs(from-center)<6&&np.querySelector(`.cv[data-k="${from}"]`)){
+    np.querySelectorAll('.cv').forEach(c=>c.style.transition='none');npLayout(from,false);void np.offsetWidth;
+    np.querySelectorAll('.cv').forEach(c=>c.style.transition='');
+    const mt=np.querySelector('.mt');if(mt&&mt.animate)mt.animate([{opacity:0,transform:`translateX(${(center>from?1:-1)*18}px)`},{opacity:1,transform:'none'}],{duration:320,easing:'cubic-bezier(.2,.8,.2,1)'});
+    requestAnimationFrame(()=>{npLayout(center,true);try{triggerHaptic('selection')}catch(e){}});
+  }else npLayout(center,false);
   np.querySelectorAll('.pl').forEach((el,k)=>el.onclick=()=>{npA.pos=n+k;npA.select()});
   np.querySelectorAll('.mo').forEach((el,k)=>el.onclick=()=>{npA.pos=n+4+k;npA.select()});
   const a=np.querySelector('.mt .a');if(a)a.onclick=e=>{e.stopPropagation();window.ipodOpenArtist(shown.artist)};
