@@ -1272,6 +1272,10 @@ html.glare-on .glare{opacity:1}
 .modern .selglide{background:rgba(255,255,255,.14)}.modern.lightui .selglide{background:rgba(17,24,39,.08)}
 .list.gliding .row.sel{background:transparent}.list .row{position:relative;z-index:1}
 .row.sel.tap{animation:rowtap .18s ease-out}@keyframes rowtap{50%{transform:scale(.97)}}
+.lyr.sync{display:block}.lyr .lrcs{padding:40px 14px 120px;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+.lyr .lrcs .lrc-line{font-size:15px;font-weight:700;line-height:1.35;margin:0 0 9px;opacity:.38;transition:opacity .3s,transform .3s,color .3s;transform-origin:left center}
+.lyr .lrcs .lrc-line.past{opacity:.24}.lyr .lrcs .lrc-line.active{opacity:1;transform:scale(1.05)}
+.lyr .lyrsrc{position:absolute;right:8px;bottom:5px;font-size:9px;opacity:.55}
 </style>
 </head>
 <body>
@@ -5264,7 +5268,8 @@ function flashVo(msg){
 setInterval(()=>{if(screenEl.classList.contains('splitmode')&&$('#split').classList.contains('npmode'))splitTickNP()},500);
 ['play','pause'].forEach(e=>onActiveAudio(e,()=>{if(screenEl.classList.contains('splitmode')&&$('#split').classList.contains('npmode'))splitRenderNP()}));
 function tick(){
-  const v=top();if(v.type!=='now'&&v.type!=='video')return;
+  const v=top();if(v.type==='lyrics'){syncLyricsView(v);return}
+  if(v.type!=='now'&&v.type!=='video')return;
   const d=dur(),c=curTime(),pct=d?c/d*100:0;
   if(v.type==='now'){const p=$('#prog');if(!p)return;p.style.width=pct+'%';$('#bar').style.setProperty('--x',pct+'%');$('#el').textContent=fmt(c);$('#rem').textContent='-'+fmt(d-c);syncLyricLine()}
   else{$('#vprog').style.width=pct+'%';$('#vbar').style.setProperty('--x',pct+'%');$('#vel').textContent=fmt(c);$('#vrem').textContent='-'+fmt(d-c);
@@ -6606,14 +6611,18 @@ async function populateLyrics(s){
   if(s._lyricsLoading)return s._lyricsLoading;
   s._lyricsLoading=(async()=>{
     if(s.lyrics==null&&s.blob)try{s.lyrics=await readLyrics(await realBlob(s))}catch(e){s.lyrics=''}
-    if(s.lyrics)return {text:s.lyrics,lines:[],source:'Embedded'};
+    if(s.lyrics){
+      // a file's own lyrics have no timing: look for a timed copy online and switch to it when it arrives
+      if(!s.onlineLyrics&&!s._timedTried){s._timedTried=true;fetchOnlineLyrics(s).then(d=>{if(d?.lines?.length){if(cur()?.id===s.id&&top().type==='now')fillNowLyrics(s,d);const tv=top();if(tv.type==='lyrics'&&tv.song===s)render()}}).catch(()=>{})}
+      return {text:s.lyrics,lines:[],source:'Embedded'};
+    }
     return await fetchOnlineLyrics(s);
   })().finally(()=>{s._lyricsLoading=null});
   return s._lyricsLoading;
 }
 const hasNowLyrics=s=>!!(s&&(s.lyrics||s.onlineLyrics));
 function nowLyricsHTML(s){
-  return s.lyrics?esc(s.lyrics):s.onlineLyrics?lyricMarkup(s.onlineLyrics):'<span class="lyric-placeholder">Finding lyrics…</span>';
+  return s.onlineLyrics?.lines?.length?lyricMarkup(s.onlineLyrics):s.lyrics?esc(s.lyrics):s.onlineLyrics?lyricMarkup(s.onlineLyrics):'<span class="lyric-placeholder">Finding lyrics…</span>';
 }
 function ensureNowLyrics(s){
   if(!s)return;
@@ -6632,8 +6641,26 @@ async function openLyrics(s){
   const v={type:'lyrics',title:'Lyrics',song:s,text:s.lyrics||s.onlineLyrics?.text||null,off:0};push(v);
   if(!v.text){const data=await populateLyrics(s);v.text=data?.text||'';if(top()===v)render()}
 }
+
+/* Timed lyrics on the full Lyrics screen: the sung line lights up and stays centered; the wheel lets you look around for a few seconds */
+window.ipodOpenLyrics=()=>{const s=cur();if(s)openLyrics(s)};
+function syncLyricsView(v,force){
+  const node=$('#lyr-lines'),s=v.song;if(!node||!s?.onlineLyrics?.lines?.length||s.id!==cur()?.id)return;
+  if(!force&&v.manualUntil&&Date.now()<v.manualUntil)return;
+  const ls=s.onlineLyrics.lines,t=curTime();let idx=-1;for(let i=0;i<ls.length;i++){if(ls[i].at<=t+.1)idx=i;else break}
+  if(!force&&v.active===idx)return;v.active=idx;
+  node.querySelectorAll('.lrc-line').forEach((el,i)=>{el.classList.toggle('active',i===idx);el.classList.toggle('past',i<idx)});
+  const a=node.querySelector(`.lrc-line[data-line="${idx}"]`);
+  const y=a?Math.max(0,a.offsetTop-node.clientHeight*.4+a.offsetHeight/2):0;
+  node.style.transform=`translateY(${-y}px)`;v.off=y;
+}
 function renderLyrics(v){
   const s=v.song;
+  if(s.onlineLyrics?.lines?.length){
+    body.innerHTML=`<div class="lyr sync" id="lyr"><div class="lrcs" id="lyr-lines">${lyricMarkup(s.onlineLyrics)}</div><div class="lyrsrc">${s.id===cur()?.id?'Synced':'Synced · play this song to follow along'}</div></div>`;
+    const art=artFor(s),el=$('#lyr');artTone(art,t=>{if(el&&el.isConnected){el.style.setProperty('--tone',t.dark);el.style.setProperty('--tint',t.light)}});
+    v.active=null;syncLyricsView(v,true);return;
+  }
   body.innerHTML=v.text?`<div class="lyr" id="lyr"><div class="in" style="transform:translateY(${-v.off}px)">${esc(v.text)}</div></div>`
     :`<div class="lyr" id="lyr"><div class="none"><b>${v.text==null?'Loading…':'No Lyrics'}</b>${v.text==null?'':'This song file doesn’t include lyrics. Lyrics saved in a file’s tags (for example by a music tagger) show up here.'}</div></div>`;
   const art=artFor(s),el=$('#lyr');artTone(art,t=>{if(el&&el.isConnected){el.style.setProperty('--tone',t.dark);el.style.setProperty('--tint',t.light)}});
@@ -6803,6 +6830,7 @@ function scroll(dir){
   if(v.type==='list'){const n=itemsOf(v).length;const ns=Math.max(0,Math.min(n-1,v.sel+dir));if(ns!==v.sel){v.sel=ns;click();render()}}
   else if(v.type==='flow'&&!v.opening){const n=v.albums.length,ns=Math.max(0,Math.min(n-1,v.sel+dir));if(ns!==v.sel){const was=v.sel;v.sel=ns;click();
     if(v._lo!=null&&((v.sel<v._lo+6&&v._lo>0)||(v.sel>v._hi-6&&v._hi<n-1)))renderFlow(v,was);else flowUpdate(v);updateFavoriteStar();if(v.recommendItems){recommendationArtPreview(v,v.sel);recommendationMaybeLoadMore(v)}}}
+  else if(v.type==='lyrics'&&$('#lyr-lines')){const n=$('#lyr-lines');v.off=Math.max(0,(v.off||0)+dir*22);n.style.transform=`translateY(${-v.off}px)`;v.manualUntil=Date.now()+3500;click()}
   else if(v.type==='lyrics'){const el=$('#lyr .in');if(!el)return;const max=Math.max(0,el.scrollHeight-150);const no=Math.max(0,Math.min(max,v.off+dir*22));if(no!==v.off){v.off=no;click();el.style.transform=`translateY(${-no}px)`}}
   else if(v.type==='now'&&npA.on()&&!scrub){npA.wheel(dir)}
   else if(v.type==='now'&&ctl!=null){click();ctl=(ctl+dir+ACTS.length)%ACTS.length;applyCtlFocus()}
