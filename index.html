@@ -6870,7 +6870,11 @@ function press(btn){
     else if(v.type==='msg')pop();
     else if(v.type==='flow')selectFlow(v);
     else if(v.type==='input')submitInput();
-    else if(v.type==='now'&&cur()&&npA.on()){npA.select()}
+    else if(v.type==='now'&&cur()&&npA.on()){
+      // double press still opens the song's options; a single press keeps its job (play the cover, scrub, pills)
+      if(npTapTimer){clearTimeout(npTapTimer);npTapTimer=null;scrub=false;npA.pos=null;push(songOptions(cur()));return}
+      npTapTimer=setTimeout(()=>{npTapTimer=null;if(top()===v)npA.select()},300);
+    }
     else if(v.type==='now'&&cur()){
       // Double-tap (two presses within 300 ms) opens the song menu; a single press keeps its normal job.
       if(npTapTimer){clearTimeout(npTapTimer);npTapTimer=null;scrub=false;ctl=null;push(songOptions(cur()));return}
