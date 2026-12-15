@@ -17,4 +17,6 @@ with sync_playwright() as p:
     pg.screenshot(path='/tmp/np_artist_flip.png')
     for _ in range(6): C.key(pg,'ArrowDown',wait=120)
     pg.screenshot(path='/tmp/np_artist_pills.png')
+    C.key(pg,'Escape',wait=100) if False else None
+    pg.keyboard.press('ArrowRight');pg.wait_for_timeout(60);pg.screenshot(path='/tmp/skip_mid.png');pg.wait_for_timeout(600)
     print('errors:',errs[:3]);assert not errs
