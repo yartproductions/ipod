@@ -1,0 +1,20 @@
+import sys, os, tempfile
+sys.path.insert(0, os.path.dirname(__file__))
+import cosmetics as C
+from playwright.sync_api import sync_playwright
+srv,url=C.serve();errs=[]
+with sync_playwright() as p:
+    ctx=p.chromium.launch_persistent_context(tempfile.mkdtemp(),executable_path=C.CHROME,headless=True,args=['--no-sandbox'],viewport={'width':390,'height':844},has_touch=True,is_mobile=True)
+    ctx.route('https://**',lambda r:r.abort())
+    pg=ctx.new_page();pg.on('pageerror',lambda e:errs.append(str(e)))
+    pg.goto(url);pg.wait_for_timeout(1200)
+    pg.set_input_files('#file',[str(C.FIX/f) for f in sorted(os.listdir(C.FIX)) if f.endswith('.mp3')][:5]);pg.wait_for_timeout(4000)
+    C.home(pg);C.choose(pg,'Settings');C.choose(pg,'Interface Pack');C.choose(pg,'Modern');pg.wait_for_timeout(300)
+    C.home(pg);C.choose(pg,C.music_label(pg));C.choose(pg,'Songs');C.key(pg,'Down',wait=100) if False else None;C.key(pg,'ArrowDown',wait=150);C.key(pg,'Enter',wait=900)
+    assert pg.query_selector('.anp'),'artist now playing not shown'
+    pg.screenshot(path='/tmp/np_artist.png')
+    for _ in range(2): C.key(pg,'ArrowDown',wait=200)
+    pg.screenshot(path='/tmp/np_artist_flip.png')
+    for _ in range(6): C.key(pg,'ArrowDown',wait=120)
+    pg.screenshot(path='/tmp/np_artist_pills.png')
+    print('errors:',errs[:3]);assert not errs
