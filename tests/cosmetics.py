@@ -63,21 +63,31 @@ MOVED = {'Offline Music': 'Music', 'Music Home': 'Music', 'Shuffle Songs': 'Musi
 # Music's grouped submenus
 MUSIC_SUB = {'Smart Playlists': 'Playlists', 'Sessions': 'Playlists', 'Listen Together': 'Together', 'Shared Playlists': 'Together',
              'iPod Wrapped': 'Your Story', 'Song Memories': 'Your Story', 'Sleep Timer': 'Sleep & Wake', 'Wake-Up Alarm': 'Sleep & Wake'}
+IN_MORE = {'Flows', 'Library', 'Games', 'Clock', 'YouTube → Save MP3', 'Add Music from YouTube'}
+SETTING_GROUP_NAMES = {'Look', 'Playback', 'Wheel & Touch', 'Library & Artwork', 'Connections', 'About & Help', 'All Settings'}
 def choose(pg, label):
+    if label == 'YouTube → Save MP3': label = 'Add Music from YouTube'
     if pg.text_content('#htitle') == 'Music' and label in MUSIC_SUB: _choose(pg, MUSIC_SUB[label])
     if pg.text_content('#htitle') == 'iPod' and label in MOVED and label not in pg.inner_text('#body'):
-        parent = MOVED[label]; _choose(pg, parent)
+        parent = MOVED[label]
+        if parent in IN_MORE: _choose(pg, 'More')
+        if parent == 'Settings' and label == 'Clock': _choose(pg, 'More'); _choose(pg, 'Clock'); return
+        _choose(pg, parent)
         if label == 'Extras': return
+    if pg.text_content('#htitle') == 'iPod' and label in IN_MORE: _choose(pg, 'More')
+    if pg.text_content('#htitle') == 'Settings' and label not in SETTING_GROUP_NAMES: _choose(pg, 'All Settings')
     _choose(pg, label)
 def _choose(pg, label):
     for attempt in range(3):
         for _ in range(200):
-            if sel(pg) == label: key(pg, 'Enter', wait=250); return
-            before = selpos(pg); pg.keyboard.press('ArrowDown')
+            if sel(pg) == label:
+                pg.wait_for_timeout(150)
+                if sel(pg) == label: key(pg, 'Enter', wait=250); return
+            before = selpos(pg); pg.keyboard.press('ArrowDown'); pg.wait_for_timeout(35)   # let the glide/accel settle
             if attempt: pg.wait_for_timeout(90 * attempt)   # slower spins on retries, so wheel acceleration can't skip the row
             if selpos(pg) == before: break
         for _ in range(200): pg.keyboard.press('ArrowUp')
-    raise AssertionError(f'could not reach {label!r}')
+    raise AssertionError(f'could not reach {label!r} from {pg.text_content("#htitle")!r}: {pg.inner_text("#body")[:200]!r}')
 def music_label(pg):
     for _ in range(15): pg.keyboard.press('ArrowUp')
     txt = pg.inner_text('#body')
@@ -325,7 +335,8 @@ def main():
         check('Split Screen can be turned off', 'splitmode' not in pg.get_attribute('#screen', 'class'))
         choose(pg, 'Settings'); choose(pg, 'Split Screen'); home(pg)   # -> Album Art
         check('back to Album Art panel', 'splitmode' in pg.get_attribute('#screen', 'class') and 'npmode' not in pg.get_attribute('#split', 'class'))
-        # long labels scroll instead of staying cut off
+        # long labels scroll instead of staying cut off (More has the long "Add Music from YouTube" row)
+        choose(pg, 'More')
         for _ in range(15): pg.keyboard.press('ArrowUp')
         found = False
         for _ in range(12):
@@ -338,7 +349,7 @@ def main():
         key(pg, 'ArrowDown', wait=200)
         check('rows that fit don\'t scroll', pg.evaluate('(()=>{const l=document.querySelector("#body .row.sel .lb");return l.firstElementChild.scrollWidth<=l.clientWidth+2?!l.classList.contains("marq"):true})()'))
 
-        choose(pg, 'Album Flow'); pg.wait_for_timeout(600)
+        home(pg); choose(pg, music_label(pg)); choose(pg, 'Album Flow'); pg.wait_for_timeout(600)
         n_cov = pg.evaluate('document.querySelectorAll("#flow .cv").length')
         check('Album Flow shows one cover per album', n_cov >= 6, n_cov)
         cap0 = (pg.text_content('#fal'), pg.text_content('#far'), pg.text_content('#fcnt'))
@@ -353,7 +364,7 @@ def main():
         check('spinning flips to the next album', cap1 != cap0, (cap0, cap1))
         check('caption shows album + artist + count', pg.text_content('#far') != '' and 'OF' in pg.text_content('#fcnt'))
         pg.goto(url); pg.wait_for_timeout(1200)   # fresh state for the open/play checks
-        choose(pg, 'Album Flow'); pg.wait_for_timeout(400)
+        choose(pg, music_label(pg)); choose(pg, 'Album Flow'); pg.wait_for_timeout(400)
         for _ in range(12):
             if pg.text_content('#fal') == 'Blue Hour': break
             key(pg, 'ArrowDown', wait=120)
@@ -364,9 +375,9 @@ def main():
         key(pg, ' ', wait=700)
         check('play button plays the album', pg.text_content('#htitle') == 'Now Playing' and 'Blue Hour Track' in pg.inner_text('#body'))
         key(pg, ' ', wait=150)
-        home(pg); choose(pg, 'Album Flow'); pg.wait_for_timeout(300)
+        home(pg); choose(pg, music_label(pg)); choose(pg, 'Album Flow'); pg.wait_for_timeout(300)
         check('Album Flow opens on the playing album', pg.text_content('#fal') == 'Blue Hour')
-        home(pg); choose(pg, 'Settings'); choose(pg, 'Style'); home(pg); choose(pg, 'Album Flow'); pg.wait_for_timeout(300)
+        home(pg); choose(pg, 'Settings'); choose(pg, 'Style'); home(pg); choose(pg, music_label(pg)); choose(pg, 'Album Flow'); pg.wait_for_timeout(300)
         check('Album Flow works in Modern style', pg.evaluate('!!document.querySelector("#flow .cv")') and 'modern' in pg.get_attribute('#ipod', 'class'))
         home(pg); check('split screen works in Modern style', 'splitmode' in pg.get_attribute('#screen', 'class'))
         choose(pg, 'Settings'); choose(pg, 'Style')

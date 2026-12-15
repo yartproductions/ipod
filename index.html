@@ -1277,6 +1277,9 @@ html.glare-on .glare{opacity:1}
 .lyr .lrcs .lrc-line.past{opacity:.24}.lyr .lrcs .lrc-line.active{opacity:1;transform:scale(1.05)}
 .lyr .lyrsrc{position:absolute;right:8px;bottom:5px;font-size:9px;opacity:.55}
 .row .thumb.av{border-radius:50%;box-shadow:0 0 0 1.5px rgba(255,255,255,.9),0 1px 3px rgba(0,0,0,.3);background-color:#ccc}
+.tipbub{position:absolute;left:8px;right:8px;bottom:8px;z-index:60;padding:8px 10px;border-radius:10px;background:rgba(20,24,32,.92);color:#fff;font-size:11px;line-height:1.35;box-shadow:0 6px 18px rgba(0,0,0,.35);animation:tipIn .35s cubic-bezier(.2,.9,.3,1.2)}
+.tipbub b{color:#7cc0ff;margin-right:3px}.tipbub.out{opacity:0;transform:translateY(8px);transition:all .35s}
+@keyframes tipIn{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:none}}
 </style>
 </head>
 <body>
@@ -2351,22 +2354,27 @@ function renderCovers(v){
 function list(title,items,extra={}){return {type:'list',title,items,sel:0,scroll:0,...extra}}
 const go=v=>()=>push(typeof v==='function'?v():v);
 function mainMenu(){
-  // Short top level; everything else lives one step down.
+  // Short top level for anyone picking it up; the rest is one step down in More.
   return list('iPod',()=>[
     ...(unread()?[{label:'Notifications',icon:'info',val:String(unread()),action:go(notificationsMenu),chev:1}]:[]),
+    ...(qi>=0?[{label:'Now Playing',icon:'play',action:()=>push(nowView()),chev:1}]:[]),
+    {label:'Music',icon:'music',action:go(musicRootMenu),chev:1},
     {label:'Search',icon:'search',action:go(searchView),chev:1},
     {label:'Pick for Me',icon:'shuffle',val:momentLabel(),action:()=>startMoment()},
-    {label:'Flows',icon:'album',action:go(flowsMenu),chev:1},
-    {label:'Music',icon:'music',action:go(musicRootMenu),chev:1},
-    ...(qi>=0?[{label:'Now Playing',icon:'play',action:()=>push(nowView()),chev:1}]:[]),
     {label:'Videos',icon:'play',chev:1,action:()=>window.ipodVideos?window.ipodVideos.open():push(msgView('Videos Unavailable','Reload the iPod to load Videos.'))},
     {label:'Friends',icon:'people',action:()=>window.ipodFriends?window.ipodFriends.open():push(msgView('Friends Unavailable','Please reload the iPod to load Friends.')),chev:1},
-    {label:'Library',icon:'library',action:go(libraryMenu),chev:1},
-    {label:'YouTube → Save MP3',icon:'play',action:go(youtubeMenu),chev:1},
-    {label:'Games',icon:'apps',action:go(extrasMenu),chev:1},
+    {label:'More',icon:'apps',action:go(moreMenu),chev:1},
     {label:'Settings',icon:'settings',action:go(settingsMenu),chev:1},
+    {label:'Help',icon:'info',action:go(helpMenu),chev:1},
   ],{split:true});
 }
+function moreMenu(){return list('More',()=>[
+  {label:'Add Music from YouTube',icon:'download',val:'Save MP3',chev:1,action:go(youtubeMenu)},
+  {label:'Flows',icon:'album',chev:1,action:go(flowsMenu)},
+  {label:'Library',icon:'library',chev:1,action:go(libraryMenu)},
+  {label:'Games',icon:'apps',chev:1,action:go(extrasMenu)},
+  {label:'Clock',icon:'clock',chev:1,action:go({type:'clock',title:'Clock'})},
+])}
 function musicRootMenu(){return list('Music',()=>[
   {label:'Search',icon:'search',val:settings.searchOnline?'Online':'Offline',chev:1,action:go(searchView)},
   {label:'Search In',val:settings.searchOnline?'Online':'Offline Only',action:()=>{settings.searchOnline=!settings.searchOnline;saveSettings();render()}},
@@ -2606,9 +2614,9 @@ function eqCustomView(){
     }};
   return v;
 }
-function settingsMenu(){
+function settingsItems(){
   const tog=(k,opts)=>()=>{const i=opts.indexOf(settings[k]);settings[k]=opts[(i+1)%opts.length];saveSettings();if(k==='theme'||k==='style'||k==='appearance')applyTheme();if(k==='backlight')wake();render()};
-  return list('Settings',()=>[
+  return ([
     {label:'Connect Stremio',icon:'play',chev:1,action:()=>window.ipodVideos?window.ipodVideos.settings():push(msgView('Videos Unavailable','Reload the iPod to load Videos.'))},
     {label:'Shuffle',icon:'shuffle',val:settings.shuffle?'Songs':'Off',action:tog('shuffle',[false,true])},
     {label:'Repeat',icon:'repeat',val:settings.repeat,action:tog('repeat',['Off','One','All'])},
@@ -3517,7 +3525,7 @@ function momentPicks(pool,n){
 }
 async function startMoment(){
   const live=liveSongs().filter(x=>!isYT(x));
-  if(!live.length){push(msgView('Pick for Me','Add some music first.'));return}
+  if(!live.length){push(msgView('Pick for Me','Add some music first. To add some: Search for any song and choose it, or More › Add Music from YouTube.'));return}
   if(!moodState.running)setTimeout(runMoodScan,0);
   const wait=loadingView('Reading the moment…');push(wait);
   await lookAround();
@@ -3546,7 +3554,7 @@ function finderPicks(pool,n,f){
 var finderTimer=null;
 function startMoodFinder(){
   const live=liveSongs().filter(x=>!isYT(x));
-  if(!live.length){push(msgView('Not Sure How I Feel','Add some music first.'));return}
+  if(!live.length){push(msgView('Not Sure How I Feel','Add some music first. To add some: Search for any song and choose it, or More › Add Music from YouTube.'));return}
   if(!moodState.running)setTimeout(runMoodScan,0);
   const f={w:{},heard:0,told:false};
   latestPlayRequest++;importedPlayback=null;momentMode={name:'Finding Your Mood',moods:MOODS,finder:f};
@@ -4270,7 +4278,7 @@ function builderMenu(){
     return [
       {label:builder.picked.size?'Build: '+[...builder.picked].join(' + '):'Pick how you feel ↓',chev:builder.picked.size?1:0,action:()=>{
         if(!builder.picked.size)return;const names=[...builder.picked],mix=buildMix(names,builder.count);
-        if(!mix.length){push(msgView('Playlist Builder',moodState.running?'Still listening to your songs. Try again in a minute.':'Add some music first.'));return}
+        if(!mix.length){push(msgView('Playlist Builder',moodState.running?'Still listening to your songs. Try again in a minute.':'Add some music first. To add some: Search for any song and choose it, or More › Add Music from YouTube.'));return}
         push(mixPreview(names.join(' + '),mix,names))}},
       {label:'Length',val:builder.count+' songs',action:()=>{builder.count=builder.count>=60?15:builder.count+15;render()}},
       ...Object.entries(FEELINGS).map(([n,t])=>({label:(builder.picked.has(n)?'✓ ':'')+n,val:t.d,action:()=>{builder.picked.has(n)?builder.picked.delete(n):builder.picked.add(n);render()}})),
@@ -4414,6 +4422,75 @@ async function picPump(){if(picBusy)return;picBusy=true;
       const v=top();if(v&&v.title==='Artists')render()}
     await new Promise(r=>setTimeout(r,150))}}
   finally{picBusy=false}}
+
+const SETTING_GROUPS=[
+  ['Look','Packs, colors, Now Playing, icons',['Interface Pack','Style','Appearance','Color','Now Playing Style','Menu Style','Split Screen','App Icon','Lock Screen Art','Look & Feel','Backlight','Bright Screen (HDR)','Landscape','Flow Track List']],
+  ['Playback','Shuffle, repeat, sound, autoplay',['Shuffle','Repeat','Crossfade','Equalizer','Autoplay','Moments','CarPlay Mode','iPhone App Player','Playback Log']],
+  ['Wheel & Touch','Clicks, haptics, gestures',['Clicker','Haptics','Haptic Strength','Haptic Feel','Test Haptic','Fast Scroll','Shake to Shuffle','Clap to Play']],
+  ['Library & Artwork','Covers, backups, cleanup',['Auto Artwork','Artwork Tools','Search Music Only','Backup & Restore','Clear YouTube History','Clear Library']],
+  ['Connections','Stremio, YouTube key, lyrics, Mac',['Connect Stremio','YouTube Key','Mac Display','Lyrica API URL','Test Lyrics API','Tornado Usage','YouTube Downloads']],
+  ['About & Help','Tour, tips, what’s new, version',['App Expires','Feedback & Ideas','What’s New','About']],
+];
+function settingsMenu(){
+  return list('Settings',()=>[
+    ...SETTING_GROUPS.map(([name,d,labels])=>({label:name,val:d,chev:1,action:go(()=>list(name,()=>{
+      const all=settingsItems(),pick=all.filter(x=>labels.includes(x.label));
+      return pick.sort((a,b)=>labels.indexOf(a.label)-labels.indexOf(b.label))}))})),
+    {label:'All Settings',val:'Everything in one list',chev:1,action:go(()=>list('All Settings',()=>settingsItems()))},
+  ]);
+}
+/* ---------- Help: a welcome tour, “How do I…?”, and one-time tips ---------- */
+const WELCOME=[
+  {t:'Welcome to your iPod',d:'It works like the real thing. Turn the wheel with your thumb to move, press the center to choose.',icon:'music',c:'#5aa0f0,#1f66d0'},
+  {t:'MENU goes back',d:'Press MENU at the top of the wheel to go back a screen. Hold it to jump home.',icon:'apps',c:'#8a4f9a,#5b3a8a'},
+  {t:'Add your music',d:'Search finds any song online and saves it. You can also import files from your phone, or use More › Add Music from YouTube.',icon:'search',c:'#3d7a6b,#2b5a50',go:()=>{pop();push(searchView())}},
+  {t:'Not sure what to play?',d:'Pick for Me plays songs that fit the time and place. Music › Moods and Playlist Builder make mixes for how you feel.',icon:'shuffle',c:'#d49a3a,#c4655a'},
+  {t:'Make it yours',d:'Settings › Look has Interface Packs: Modern, Classic or Minimal. Press center to pick one now.',icon:'sparkle',c:'#c4655a,#6b3e75',go:()=>{pop();push(packsMenu())}},
+  {t:'Little secrets',d:'Double press center on Now Playing for song options. Double tap a cover to read about the song. Tap an artist’s name for their page.',icon:'heart',c:'#2b3a67,#5b6b80'},
+  {t:'You’re set',d:'Help on the main menu has this tour and answers anytime. Enjoy!',icon:'info',c:'#5aa0f0,#3d7a6b'},
+];
+const HOWTO=[
+  ['Add songs','Search › type a song › choose a result to play it and save it. Or More › Add Music from YouTube, or import files from your phone.'],
+  ['Go back','Press MENU on the wheel. Hold MENU to go to the main menu.'],
+  ['Song options','On Now Playing, double press the center button: add to playlist, love, share, info.'],
+  ['Read about a song','Double tap the cover on Now Playing. The cover flips to the song’s story from Wikipedia.'],
+  ['Open an artist page','Tap the artist’s name on Now Playing, or Music › Offline Music › Artists.'],
+  ['See the lyrics','Now Playing › Lyrics (Artist style), or the song options › Lyrics. Timed lyrics follow along.'],
+  ['Make a playlist for a mood','Music › Playlist Builder › pick feelings › Build › Save.'],
+  ['Change the look','Settings › Look › Interface Pack.'],
+  ['Scrub through a song','On Now Playing press center once, turn the wheel, press center again.'],
+  ['Send a song to a friend','Friends › pick a friend › Send a Song.'],
+  ['Back up my library','Settings › Library & Artwork › Backup & Restore.'],
+  ['The app expired','Free builds last 7 days. Plug into the Mac and run it from Xcode again; your music stays.'],
+];
+function helpMenu(){return list('Help',()=>[
+  {label:'Welcome Tour',icon:'sparkle',chev:1,action:()=>push(tourView(WELCOME,'Welcome'))},
+  {label:'How do I…?',icon:'info',chev:1,action:go(()=>list('How do I…?',HOWTO.map(([q,a])=>({label:q,chev:1,action:go(()=>msgView(q,a))}))))},
+  {label:'Show Tips Again',val:'Reset one-time tips',action:()=>{ls.set('ipod.hints',{});hintsSeen={};try{setHdrTask('Tips will show again',1,true)}catch(e){}}},
+  {label:'What’s New',icon:'sparkle',chev:1,action:()=>push(tourView())},
+  {label:'Feedback & Ideas',icon:'heart',chev:1,action:()=>window.ipodFeedback?window.ipodFeedback.open():push(msgView('Feedback','Reload the iPod to send feedback.'))},
+])}
+// One-time tips: shown once each, at the moment they're useful
+let hintsSeen=ls.get('ipod.hints',{});
+function hint(key,text,delay){if(hintsSeen[key]||navigator.webdriver)return;hintsSeen[key]=1;ls.set('ipod.hints',hintsSeen);
+  setTimeout(()=>{try{showTip(text)}catch(e){}},delay??700)}
+function showTip(text){
+  const old=document.querySelector('.tipbub');if(old)old.remove();
+  const b=document.createElement('div');b.className='tipbub';b.innerHTML='<b>Tip</b> '+esc(text);
+  (screenEl||document.body).appendChild(b);b.onclick=()=>b.remove();
+  setTimeout(()=>{b.classList.add('out');setTimeout(()=>b.remove(),400)},5200);
+}
+function viewHints(v){
+  if(!v)return;
+  if(v.title==='iPod')hint('wheel','Turn the wheel to move, center to choose, MENU to go back.',1200);
+  else if(v.type==='now'){hint('np-opts','Double press the center for song options.');
+    if(npA.on())setTimeout(()=>hint('np-flow','Turn the wheel to flip through what’s coming up.',0),6500);
+    else setTimeout(()=>hint('np-notes','Double tap the cover to read about the song.',0),6500)}
+  else if(v.title==='Artists')hint('artists','Choose an artist for their page with photos and suggestions.');
+  else if(v.title==='Search')hint('search','Type a song or artist. Results online can be played and saved.');
+  else if(v.title==='Playlist Builder')hint('builder','Pick one or more feelings, then choose Build.');
+  else if(v.title==='Settings')hint('settings','New here? Look › Interface Pack changes the whole style in one tap.');
+}
 /* ---------- What's New: a short tour of the latest features, plus NEW tags until you open them ---------- */
 const TOUR_VERSION=2;
 // menu label -> shown with a NEW tag until you open it once
@@ -4437,20 +4514,22 @@ const TOUR=[
   {icon:'settings',c:'#64748b,#334155',t:'Shake, Mac Display & more',d:'Shake for a random song, show Cover Flow and lyrics on your Mac, try the Frost, Smoke and Album bodies.',go:()=>{pop();push(settingsMenu())}},
   {icon:'download',c:'#16a34a,#15803d',t:'Back it all up',d:'Settings ▸ Backup & Restore saves everything except the music files, so nothing gets lost.',go:()=>{pop();push(backupMenu())}},
 ];
-function tourView(){
-  const v={type:'custom',title:'What’s New',i:0,dir:1,
-    render(body){const c=TOUR[v.i];
-      body.innerHTML=`<div class="tour${v.dir<0?' back':''}"><div class="tdots">${TOUR.map((_,k)=>`<i class="${k===v.i?'on':''}"></i>`).join('')}</div>
+function tourView(cards,title){
+  const TOUR_=cards||TOUR;
+  const v={type:'custom',title:title||'What’s New',i:0,dir:1,
+    render(body){const c=TOUR_[v.i];
+      body.innerHTML=`<div class="tour${v.dir<0?' back':''}"><div class="tdots">${TOUR_.map((_,k)=>`<i class="${k===v.i?'on':''}"></i>`).join('')}</div>
         <div class="tc"><div class="ti" style="background:linear-gradient(140deg,${c.c})"><svg viewBox="0 0 24 24"><path d="${MENU_ICONS[c.icon]||MENU_ICONS.info}"/></svg></div>
         <b>${esc(c.t)}</b><p>${esc(c.d)}</p></div>
-        <small>${v.i<TOUR.length-1?'Spin for next':'That’s everything'}${c.go?' · Center to try it':v.i===TOUR.length-1?' · Center to finish':''} · MENU to close</small></div>`},
+        <small>${v.i<TOUR_.length-1?'Spin for next':'That’s everything'}${c.go?' · Center to try it':v.i===TOUR_.length-1?' · Center to finish':''} · MENU to close</small></div>`},
     input(btn,dir){
-      if(dir){const n=Math.max(0,Math.min(TOUR.length-1,v.i+dir));if(n!==v.i){v.dir=dir;v.i=n;click();render()}return}
-      if(btn==='select'){const c=TOUR[v.i];if(c.go){triggerHaptic('selection');c.go()}else if(v.i<TOUR.length-1){v.dir=1;v.i++;click();render()}else pop()}}};
+      if(dir){const n=Math.max(0,Math.min(TOUR_.length-1,v.i+dir));if(n!==v.i){v.dir=dir;v.i=n;click();render()}return}
+      if(btn==='select'){const c=TOUR_[v.i];if(c.go){triggerHaptic('selection');c.go()}else if(v.i<TOUR_.length-1){v.dir=1;v.i++;click();render()}else pop()}}};
   return v;
 }
 // Show the tour once per version, after the iPod has started.
 setTimeout(()=>{if(navigator.webdriver&&!ls.get('ipod.tour.force',false))return;   // automated test runs
+  if(!ls.get('ipod.welcomed',false)&&top()?.title==='iPod'){ls.set('ipod.welcomed',true);ls.set('ipod.tour.v',TOUR_VERSION);push(tourView(WELCOME,'Welcome'));return}
   if(ls.get('ipod.tour.v',0)<TOUR_VERSION&&top()?.title==='iPod'){ls.set('ipod.tour.v',TOUR_VERSION);push(tourView())}},1800);
 /* ---------- Friends: what you share (top songs this week, top artists) and the feed on the split screen ---------- */
 function friendsStats(){
@@ -4890,7 +4969,7 @@ const nowView=()=>({type:'now',title:'Now Playing'});
 
 // Menus slide like a real iPod: forward slides in from the right, MENU slides back from the left.
 let navDir=0;
-function push(v,{slide=true}={}){navDir=slide?1:0;stack.push(v);scrub=false;ctl=null;render()}
+function push(v,{slide=true}={}){navDir=slide?1:0;stack.push(v);scrub=false;ctl=null;render();try{viewHints(v)}catch(e){}}
 function pop(){if(stack.length>1){navDir=-1;stack.pop();scrub=false;ctl=null;render()}}
 function replaceTop(v){stack[stack.length-1]=v;scrub=false;render()}
 const top=()=>stack[stack.length-1];
@@ -5377,13 +5456,13 @@ function flowAlbums(){
 }
 function openFlow(){
   const albums=flowAlbums();
-  if(!albums.length)return push(msgView('No Albums','Add music to browse your albums.'));
+  if(!albums.length)return push(msgView('No Albums','Add music to browse your albums. To add some: Search for any song and choose it, or More › Add Music from YouTube.'));
   const p=cur(),start=p?Math.max(0,albums.findIndex(a=>a.songs.some(s=>s.id===p.id))):0;
   push({type:'flow',title:'Album Flow',albums,sel:start});
 }
 // Song Flow: one card per song; center / ⏯ plays from that song onward.
 function openSongFlow(){
-  if(!songs.length)return push(msgView('No Songs','Add music to browse your songs.'));
+  if(!songs.length)return push(msgView('No Songs','Add music to browse your songs. To add some: Search for any song and choose it, or More › Add Music from YouTube.'));
   const list=songs.slice(),p=cur(),start=p?Math.max(0,list.findIndex(s=>s.id===p.id)):0;
   push(songFlowView('Song Flow',list,start));
 }
