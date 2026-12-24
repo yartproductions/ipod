@@ -1295,15 +1295,27 @@ final class IPodClap {
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.sync() }
         nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
+        // CarPlay / Bluetooth / headphones switching changes the mic's format under a running tap, which crashes:
+        // stop first, then only listen again on the phone's own speaker or wired/AirPods-free headphones
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.stop(); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.sync() } }
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
+    }
+
+    /// Never listen in the car or over Bluetooth/AirPlay: CarPlay owns the mic and audio there.
+    static var routeAllowsListening: Bool {
+        let outs = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType }
+        let bad: Set<AVAudioSession.Port> = [.carAudio, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .airPlay, .HDMI, .usbAudio]
+        return !outs.contains { bad.contains($0) }
     }
 
     /// The audio session the player should use: playback normally, play-and-record while listening for claps.
     static func applySession() {
         let s = AVAudioSession.sharedInstance()
-        if shared.enabled && UIApplication.shared.applicationState == .active {
-            try? s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay])
+        if shared.enabled && UIApplication.shared.applicationState == .active && routeAllowsListening {
+            if s.category != .playAndRecord { try? s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay]) }
         } else {
-            try? s.setCategory(.playback, mode: .default)
+            if s.category != .playback { try? s.setCategory(.playback, mode: .default) }
         }
     }
 
@@ -1317,20 +1329,21 @@ final class IPodClap {
         }
     }
 
-    func sync() { enabled && UIApplication.shared.applicationState == .active ? start() : stop() }
+    func sync() { enabled && UIApplication.shared.applicationState == .active && IPodClap.routeAllowsListening ? start() : stop() }
 
     private func start() {
         guard !running else { return }
         IPodClap.applySession(); try? AVAudioSession.sharedInstance().setActive(true)
-        let input = engine.inputNode, fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0 else { return }
-        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.listen(buf, rate: fmt.sampleRate) }
+        let input = engine.inputNode, fmt = input.inputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0, AVAudioSession.sharedInstance().isInputAvailable else { return }
+        // format nil = use whatever the hardware gives right now, so a mismatch can't throw
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buf, _ in self?.listen(buf, rate: buf.format.sampleRate) }
         do { try engine.start(); running = true } catch { input.removeTap(onBus: 0) }
     }
 
     private func stop() {
-        guard running else { return }
-        engine.inputNode.removeTap(onBus: 0); engine.stop(); running = false
+        guard running else { if enabled { IPodClap.applySession() }; return }
+        engine.inputNode.removeTap(onBus: 0); engine.stop(); engine.reset(); running = false
         IPodClap.applySession(); try? AVAudioSession.sharedInstance().setActive(true)
     }
 
