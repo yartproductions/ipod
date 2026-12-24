@@ -1280,6 +1280,7 @@ html.glare-on .glare{opacity:1}
 .tipbub{position:absolute;left:8px;right:8px;bottom:8px;z-index:60;padding:8px 10px;border-radius:10px;background:rgba(20,24,32,.92);color:#fff;font-size:11px;line-height:1.35;box-shadow:0 6px 18px rgba(0,0,0,.35);animation:tipIn .35s cubic-bezier(.2,.9,.3,1.2)}
 .tipbub b{color:#7cc0ff;margin-right:3px}.tipbub.out{opacity:0;transform:translateY(8px);transition:all .35s}
 @keyframes tipIn{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:none}}
+.row .val{max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -4433,10 +4434,10 @@ const SETTING_GROUPS=[
 ];
 function settingsMenu(){
   return list('Settings',()=>[
-    ...SETTING_GROUPS.map(([name,d,labels])=>({label:name,val:d,chev:1,action:go(()=>list(name,()=>{
+    ...SETTING_GROUPS.map(([name,d,labels])=>({label:name,chev:1,action:go(()=>list(name,()=>{
       const all=settingsItems(),pick=all.filter(x=>labels.includes(x.label));
       return pick.sort((a,b)=>labels.indexOf(a.label)-labels.indexOf(b.label))}))})),
-    {label:'All Settings',val:'Everything in one list',chev:1,action:go(()=>list('All Settings',()=>settingsItems()))},
+    {label:'All Settings',chev:1,action:go(()=>list('All Settings',()=>settingsItems()))},
   ]);
 }
 /* ---------- Help: a welcome tour, “How do I…?”, and one-time tips ---------- */
@@ -4466,7 +4467,7 @@ const HOWTO=[
 function helpMenu(){return list('Help',()=>[
   {label:'Welcome Tour',icon:'sparkle',chev:1,action:()=>push(tourView(WELCOME,'Welcome'))},
   {label:'How do I…?',icon:'info',chev:1,action:go(()=>list('How do I…?',HOWTO.map(([q,a])=>({label:q,chev:1,action:go(()=>msgView(q,a))}))))},
-  {label:'Show Tips Again',val:'Reset one-time tips',action:()=>{ls.set('ipod.hints',{});hintsSeen={};try{setHdrTask('Tips will show again',1,true)}catch(e){}}},
+  {label:'Show Tips Again',action:()=>{ls.set('ipod.hints',{});hintsSeen={};try{setHdrTask('Tips will show again',1,true)}catch(e){}}},
   {label:'What’s New',icon:'sparkle',chev:1,action:()=>push(tourView())},
   {label:'Feedback & Ideas',icon:'heart',chev:1,action:()=>window.ipodFeedback?window.ipodFeedback.open():push(msgView('Feedback','Reload the iPod to send feedback.'))},
 ])}
@@ -5271,7 +5272,7 @@ function renderView(){
       if(x.song&&!x.song.artUrl&&settings.autoArt)coverWanted(x.song);
       const isCur=playing&&((x.song&&x.song.id===playing.id)||(x.ytid&&playing.id===x.ytid));
       const icon=classicRowIcon(x);
-      h+=`<div class="row${i===v.sel?' sel':''}${x.thumb?' th':''}${icon||(gutter&&!x.thumb)?' has-icon':''}" style="${sbw?'padding-right:28px':''}">${x.thumb?`<span class="thumb${x.avatar?' av':''}" style="background-image:url(&quot;${esc(x.thumb)}&quot;)"></span>`:icon}<span class="lb"><span class="lt">${esc(x.label)}</span>${isNew(x.label)?'<i class="newtag">NEW</i>':''}</span>${
+      h+=`<div class="row${i===v.sel?' sel':''}${x.thumb?' th':''}${icon||(gutter&&!x.thumb)?' has-icon':''}" style="${sbw?'padding-right:28px':''}">${x.thumb?`<span class="thumb${x.avatar?' av':''}" style="background-image:url(&quot;${esc(x.thumb)}&quot;)"></span>`:icon}<span class="lb"${x.val!=null&&x.val!==''?` style="margin-right:min(47%,${String(x.val).length*7.2+12|0}px)"`:''}><span class="lt">${esc(x.label)}</span>${isNew(x.label)?'<i class="newtag">NEW</i>':''}</span>${
         x.val!=null?`<span class="val" style="${rp}">${esc(x.val)}</span>`:x.chev?`<span class="chev" style="${rp}">›</span>`:isCur?`<span class="spk" style="${rp}">${spk}</span>`:''}</div>`}
     if(sbw){const hh=190,th=Math.max(14,hh*VIS/it.length),ty=(hh-th)*v.scroll/(it.length-VIS);h+=`<div class="sb"><i style="top:${ty}px;height:${th}px"></i></div>`}
     body.innerHTML=h+'</div>';
