@@ -19,4 +19,15 @@ with sync_playwright() as p:
     pg.screenshot(path='/tmp/np_artist_pills.png')
     C.key(pg,'Escape',wait=100) if False else None
     pg.keyboard.press('ArrowRight');pg.wait_for_timeout(60);pg.screenshot(path='/tmp/skip_mid.png');pg.wait_for_timeout(600)
+    # wind the middle cover a full turn → loop on
+    C.key(pg,'Escape',wait=300)
+    box=pg.locator('#np.anp .cv:not(.side)').bounding_box();import math
+    cx,cy,r=box['x']+box['width']/2,box['y']+box['height']/2,box['width']*.4
+    pg.mouse.move(cx+r,cy);pg.mouse.down()
+    for k in range(1,60):
+        a=math.radians(k*7);pg.mouse.move(cx+r*math.cos(a),cy+r*math.sin(a));pg.wait_for_timeout(8)
+    pg.mouse.up();pg.wait_for_timeout(1200)
+    rep=pg.evaluate("JSON.parse(localStorage.getItem('ipod.settings')).repeat")
+    print('repeat after wind:',rep);assert rep=='One',rep
+    assert '⟲' in pg.text_content('#np .mt b')
     print('errors:',errs[:3]);assert not errs

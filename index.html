@@ -4336,7 +4336,7 @@ function npLayout(center,pop){
     c.style.zIndex=20-ad;c.classList.toggle('side',!!d);
     if(pop&&d===0){c.classList.remove('pop');void c.offsetWidth;c.classList.add('pop')}});
   const shown=queue[center];
-  if(shown){const mt=np.querySelector('.mt');if(mt){mt.querySelector('b').textContent=shown.title;mt.querySelector('.a').textContent=(shown.artist||'')+' ›'}
+  if(shown){const mt=np.querySelector('.mt');if(mt){mt.querySelector('b').textContent=(settings.repeat==='One'&&shown===cur()?'⟲ ':'')+shown.title;mt.querySelector('.a').textContent=(shown.artist||'')+' ›'}
     const bg=np.querySelector('.fbg');if(bg)bg.style.backgroundImage=`url("${nowPlayingArt(shown)}")`;
     const pg=np.querySelector('.pg');if(pg)pg.style.opacity=center!==qi?.35:1}
   const sl=np.querySelector('.sl');if(sl)sl.style.top=(p<n?0:p<n+4?-96:-150)+'px';
@@ -4353,7 +4353,7 @@ function renderNowArtist(){
   const zoneTop=p<n?0:p<n+4?-96:-150;
   body.innerHTML=`<div class="anp${min?' min':''}" id="np"><div class="sl" style="top:${zoneTop}px"><div class="fl">
     <div class="fbg" style="background-image:url(&quot;${esc(nowPlayingArt(shown))}&quot;)"></div><div class="fsh"></div>${flow}
-    <div class="mt"><b>${esc(shown.title)}</b><span class="a">${esc(shown.artist||'')} ›</span></div>
+    <div class="mt"><b>${settings.repeat==='One'?'⟲ ':''}${esc(shown.title)}</b><span class="a">${esc(shown.artist||'')} ›</span></div>
     <div class="pg" style="opacity:${peek?.35:1}"><span id="el">0:00</span><div id="bar" class="${scrub?'scrub':''}"><i id="prog"></i></div><span id="rem">-0:00</span></div></div>
     ${min?'':`<div class="dn"><div class="pls"><div class="pl${s.favorite?' on':''}${sel(0)}">${s.favorite?'♥ Loved':'♡ Love'}</div><div class="pl${sel(1)}">Lyrics</div><div class="pl${sel(2)}">Notes</div><div class="pl${sel(3)}">Artist</div></div>
     ${more.length?`<h6>More from ${esc(s.artist||'')}</h6><div class="mr">${more.map((m,k)=>`<div class="mo${sel(4+k)}"><div class="c" style="background-image:url(&quot;${esc(m.art)}&quot;)"><i>♪</i></div><div class="l">${esc(m.title)}</div></div>`).join('')}</div>`:''}</div>`}
@@ -6058,6 +6058,48 @@ function vinylRelease(e){
   }
 }
 screenEl.addEventListener('pointerup',vinylRelease);
+/* Same loop gesture on the Artist / Minimal cover: wind the middle cover a full turn and let go to loop the song (again to stop) */
+let coverWind=null;
+const loopToast=t=>{if($('#nptoast'))npToast(t);else try{setHdrTask(t,1,true)}catch(e){}};
+screenEl.addEventListener('pointerdown',e=>{
+  if(holdOn||e.button>0)return;
+  const cv=e.target.closest?.('#np.anp .cv:not(.side)');if(!cv)return;
+  const r=cv.getBoundingClientRect();
+  coverWind={id:e.pointerId,cv,cx:r.left+r.width/2,cy:r.top+r.height/2,last:Math.atan2(e.clientY-(r.top+r.height/2),e.clientX-(r.left+r.width/2)),acc:0,on:false,tick:0,ready:false};
+});
+screenEl.addEventListener('pointermove',e=>{
+  const w=coverWind;if(!w||e.pointerId!==w.id)return;
+  if(Math.hypot(e.clientX-w.cx,e.clientY-w.cy)<8)return;
+  const a=Math.atan2(e.clientY-w.cy,e.clientX-w.cx);let d=(a-w.last)*180/Math.PI;w.last=a;
+  if(d>180)d-=360;if(d<-180)d+=360;w.acc+=d;
+  if(!w.on){if(Math.abs(w.acc)<22)return;w.on=true;try{screenEl.setPointerCapture(w.id)}catch(_){}w.cv.style.transition='none'}
+  e.preventDefault();
+  const charge=Math.min(1,Math.abs(w.acc)/VINYL_FULL);
+  w.cv.style.transform=`rotate(${w.acc}deg) scale(${1+charge*.06})`;
+  w.cv.style.boxShadow=`0 8px 20px rgba(0,0,0,.5),0 0 ${charge*22}px rgba(255,255,255,${charge*.55})`;
+  const notch=Math.floor(Math.abs(w.acc)/60);if(notch>w.tick&&charge<1){w.tick=notch;triggerHaptic('selection')}
+  if(charge>=1&&!w.ready){w.ready=true;triggerHaptic('impact')}
+},{passive:false});
+function coverRelease(e){
+  const w=coverWind;if(!w||e.pointerId!==w.id)return;coverWind=null;if(!w.on)return;
+  vinylSwallowClick=performance.now();
+  const cv=w.cv,from=w.acc,dir=Math.sign(from)||1;
+  cv.style.boxShadow='';
+  if(w.ready){
+    const on=vinylLoopToggle();
+    cv.animate([{transform:`rotate(${from}deg) scale(1.06)`},{transform:`rotate(${from+dir*540}deg) scale(1.1)`,offset:.6},{transform:`rotate(${Math.round((from+dir*720)/360)*360}deg) scale(1)`}],{duration:900,easing:'cubic-bezier(.15,.8,.25,1)'}).onfinish=()=>{cv.style.transition='';cv.style.transform='none'};
+    cv.style.transform='none';
+    loopToast(on?'⟲ Looping this song':'Loop off');
+    setTimeout(()=>{if(top()?.type==='now')render()},950);
+  }else{
+    cv.animate([{transform:`rotate(${from}deg)`},{transform:'none'}],{duration:350,easing:'ease-out'}).onfinish=()=>{cv.style.transition=''};
+    cv.style.transform='none';
+    loopToast('Wind it a full turn to loop');
+  }
+}
+screenEl.addEventListener('pointerup',coverRelease);
+screenEl.addEventListener('pointercancel',coverRelease);
+
 screenEl.addEventListener('pointercancel',vinylRelease);
 screenEl.addEventListener('click',e=>{if(performance.now()-vinylSwallowClick<400&&e.target.closest?.('#np')){e.stopPropagation();e.preventDefault()}},true);
 function renderNowFlow(direction=0){
